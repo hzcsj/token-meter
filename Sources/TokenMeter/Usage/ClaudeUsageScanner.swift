@@ -141,12 +141,14 @@ struct ClaudeUsageScanner {
 
     private func aggregate(_ records: [UsageRecord]) -> UsageSummary {
         var byDate: [String: [UsageRecord]] = [:]
+        var families = UsageFamilyRollup()
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
 
         for record in records {
             let dateKey = formatter.string(from: record.timestamp)
+            families.add(record, day: dateKey)
             byDate[dateKey, default: []].append(record)
         }
 
@@ -202,7 +204,7 @@ struct ClaudeUsageScanner {
             byDay: dailyUsages,
             weekTotal: weekTotal,
             monthTotal: monthTotal,
-            allTimeTotal: allTimeTotal
+            allTimeTotal: allTimeTotal, familyDays: families.days
         )
     }
 

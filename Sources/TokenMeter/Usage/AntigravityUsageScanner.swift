@@ -358,8 +358,10 @@ struct AntigravityUsageScanner {
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
 
         var byDate: [String: DailyUsage] = [:]
+        var families = UsageFamilyRollup()
         for record in records {
             let date = formatter.string(from: record.timestamp)
+            families.add(record, day: date)
             let existing = byDate[date]
             byDate[date] = DailyUsage(
                 date: date,
@@ -385,7 +387,7 @@ struct AntigravityUsageScanner {
             byDay: byDay,
             weekTotal: total(records: weekRecords, date: "week"),
             monthTotal: total(records: monthRecords, date: "month"),
-            allTimeTotal: total(records: records, date: "all")
+            allTimeTotal: total(records: records, date: "all"), familyDays: families.days
         )
     }
 

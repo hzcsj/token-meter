@@ -184,18 +184,17 @@ final class StartupUsageTests: XCTestCase {
 
     func testQuotaColumnsNeverTouchOrOverlapWithoutUsageWidths() throws {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let now = Date()
+        let quota = CodexQuota.Window(sourceSlot: "weekly", usedPercent: 10, windowMinutes: 10080,
+                                      resetsAt: now.addingTimeInterval(500000))
+        let line = MenuQuotaLine(label: "7D", remaining: 90, window: quota, now: now)
         for width: CGFloat in [0, 200, 650] {
-            for (left, right) in [("7D 额度剩余： 90%", "5天14小时后重置  (79.8%)"),
-                                  ("5H 额度剩余：100%", "4小时59分后重置  (99.8%)")] {
-                let row = MenuQuotaRowView(left: left, right: right, font: font,
-                                          color: .labelColor, contentWidth: width)
-                let fields = row.subviews.compactMap { $0 as? NSTextField }
-                XCTAssertEqual(fields.count, 2)
-                let lhs = try XCTUnwrap(fields.first)
-                let rhs = try XCTUnwrap(fields.last)
-                XCTAssertGreaterThanOrEqual(rhs.frame.minX - lhs.frame.maxX, textWidth("  ", font: font))
-                XCTAssertLessThanOrEqual(rhs.frame.maxX, row.bounds.maxX - MenuLayout.rightPad)
-            }
+            let c = MenuQuotaRowView.Columns(lines: [line], font: font, minimum: width)
+            let row = MenuQuotaRowView(line: line, columns: c, font: font)
+            let fields = row.subviews.compactMap { $0 as? NSTextField }
+            XCTAssertEqual(fields.count, 4)
+            XCTAssertGreaterThanOrEqual(fields[2].frame.minX - fields[1].frame.maxX, textWidth("  ", font: font))
+            XCTAssertEqual(fields[3].frame.maxX, row.bounds.maxX - MenuLayout.rightPad)
         }
     }
 }

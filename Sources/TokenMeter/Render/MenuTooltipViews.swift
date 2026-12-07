@@ -6,24 +6,108 @@ struct MenuTooltipRow: Equatable {
     let value: String
 }
 
-final class MenuTooltipValueField: NSTextField {
-    override func draw(_ dirtyRect: NSRect) {
-        // NSTextField aligns typographic advances, whose trailing whitespace
-        // varies by glyph sequence. Align the visible glyph bounds instead.
-        guard let font, let textColor else { return }
+struct MenuTooltipLineMetrics {
+    static let horizontalInset: CGFloat = 2
+    static let verticalInset: CGFloat = 2
+
+    let line: CTLine
+    let glyphBounds: CGRect
+    let metricAscent: CGFloat
+    let metricDescent: CGFloat
+    let requiredWidth: CGFloat
+    let requiredHeight: CGFloat
+
+    init(text: String, font: NSFont, color: NSColor = .labelColor) {
         let attributed = NSAttributedString(
-            string: stringValue,
-            attributes: [.font: font, .foregroundColor: textColor]
+            string: text,
+            attributes: [.font: font, .foregroundColor: color]
         )
         let line = CTLineCreateWithAttributedString(attributed)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let typographicWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
         let glyphBounds = CTLineGetBoundsWithOptions(line, [.useGlyphPathBounds])
-        let origin = NSPoint(
-            x: bounds.maxX - glyphBounds.maxX,
-            y: floor((bounds.height - attributed.size().height) / 2)
+
+        let metricAscent = max(ascent, font.ascender)
+        let metricDescent = max(descent, -font.descender)
+        let effectiveAscent = max(metricAscent, glyphBounds.maxY)
+        let effectiveDescent = max(metricDescent, -glyphBounds.minY)
+        let leadingOverhang = max(0, -glyphBounds.minX)
+        let contentWidth = max(typographicWidth, glyphBounds.maxX) + leadingOverhang
+
+        self.line = line
+        self.glyphBounds = glyphBounds
+        self.metricAscent = metricAscent
+        self.metricDescent = metricDescent
+        self.requiredWidth = ceil(contentWidth) + Self.horizontalInset * 2
+        self.requiredHeight = ceil(effectiveAscent + effectiveDescent) + Self.verticalInset * 2
+    }
+
+    func baselineFromBottom(inHeight height: CGFloat) -> CGFloat {
+        let nominal = round((height - (metricAscent + metricDescent)) / 2 + metricDescent)
+        let minBaseline = ceil(max(0, -glyphBounds.minY) + Self.verticalInset)
+        let maxBaseline = floor(height - max(0, glyphBounds.maxY) - Self.verticalInset)
+        if minBaseline <= maxBaseline {
+            return min(max(nominal, minBaseline), maxBaseline)
+        }
+        return nominal
+    }
+
+    func drawX(in bounds: NSRect, alignment: NSTextAlignment) -> CGFloat {
+        if alignment == .right {
+            return bounds.maxX - Self.horizontalInset - glyphBounds.maxX
+        }
+        let leadingOverhang = max(0, -glyphBounds.minX)
+        return bounds.minX + Self.horizontalInset + leadingOverhang
+    }
+
+    func visualGlyphRect(in bounds: NSRect, alignment: NSTextAlignment) -> CGRect {
+        let originX = drawX(in: bounds, alignment: alignment)
+        let baselineY = bounds.minY + baselineFromBottom(inHeight: bounds.height)
+        return CGRect(
+            x: originX + glyphBounds.minX,
+            y: baselineY + glyphBounds.minY,
+            width: glyphBounds.width,
+            height: glyphBounds.height
         )
-        attributed.draw(at: origin)
     }
 }
+
+final class MenuTooltipLineField: NSTextField {
+    override var intrinsicContentSize: NSSize {
+        guard let font else { return super.intrinsicContentSize }
+        let metrics = MenuTooltipLineMetrics(text: stringValue, font: font)
+        return NSSize(width: metrics.requiredWidth, height: metrics.requiredHeight)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Draw both name and value lines with CoreText from shared font metrics so
+        // descenders (y/g/p/j) and CJK strokes never clip, both columns share a
+        // baseline, and right-aligned values align on exact visible glyph bounds.
+        guard !stringValue.isEmpty,
+              let font,
+              let textColor,
+              let context = NSGraphicsContext.current?.cgContext else { return }
+        let metrics = MenuTooltipLineMetrics(text: stringValue, font: font, color: textColor)
+        let originX = metrics.drawX(in: bounds, alignment: alignment)
+        let baselineFromBottom = metrics.baselineFromBottom(inHeight: bounds.height)
+
+        context.saveGState()
+        context.textMatrix = .identity
+        if isFlipped {
+            context.translateBy(x: 0, y: bounds.maxY)
+            context.scaleBy(x: 1, y: -1)
+            context.textPosition = CGPoint(x: originX, y: baselineFromBottom)
+        } else {
+            context.textPosition = CGPoint(x: originX, y: bounds.minY + baselineFromBottom)
+        }
+        CTLineDraw(metrics.line, context)
+        context.restoreGState()
+    }
+}
+
+typealias MenuTooltipValueField = MenuTooltipLineField
 
 final class MenuTooltipTextField: NSTextField {
     let tooltipRows: [MenuTooltipRow]
@@ -85,7 +169,7 @@ final class MenuSourceTooltipView: NSView {
     private let horizontalPadding: CGFloat = 11
     private let verticalPadding: CGFloat = 9
     private let columnGap: CGFloat = 18
-    private let rowHeight: CGFloat = 18
+    private let minimumRowHeight: CGFloat = 18
     private let separatorSpace: CGFloat = 5
 
     init(rows: [MenuTooltipRow]) {
@@ -111,12 +195,17 @@ final class MenuSourceTooltipView: NSView {
         let regularFont = NSFont.systemFont(ofSize: 11)
         let totalFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
         let totalIndex = rows.indices.last
-        let nameWidth = rows.enumerated().map { index, row in
-            textWidth(row.name, font: index == totalIndex ? totalFont : regularFont)
-        }.max() ?? 0
-        let valueWidth = rows.enumerated().map { index, row in
-            textWidth(row.value, font: index == totalIndex ? totalFont : regularFont)
-        }.max() ?? 0
+        let rowMetrics = rows.enumerated().map { index, row -> (name: MenuTooltipLineMetrics, value: MenuTooltipLineMetrics) in
+            let font = index == totalIndex ? totalFont : regularFont
+            return (
+                MenuTooltipLineMetrics(text: row.name, font: font),
+                MenuTooltipLineMetrics(text: row.value, font: font)
+            )
+        }
+        let nameWidth = rowMetrics.map(\.name.requiredWidth).max() ?? 0
+        let valueWidth = rowMetrics.map(\.value.requiredWidth).max() ?? 0
+        let requiredRowHeight = rowMetrics.map { max($0.name.requiredHeight, $0.value.requiredHeight) }.max() ?? 0
+        let rowHeight = max(minimumRowHeight, requiredRowHeight)
         let dividerSpace = rows.count > 1 ? separatorSpace : 0
         let naturalWidth = horizontalPadding * 2 + nameWidth + columnGap + valueWidth
         let width = max(150, naturalWidth)
@@ -188,12 +277,7 @@ final class MenuSourceTooltipView: NSView {
 
     private func tooltipField(_ text: String, font: NSFont, color: NSColor,
                               alignment: NSTextAlignment, frame: NSRect) -> NSTextField {
-        let field: NSTextField
-        if alignment == .right {
-            field = MenuTooltipValueField(labelWithString: text)
-        } else {
-            field = NSTextField(labelWithString: text)
-        }
+        let field = MenuTooltipLineField(labelWithString: text)
         field.font = font
         field.textColor = color
         field.alignment = alignment

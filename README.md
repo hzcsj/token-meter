@@ -19,7 +19,8 @@ TokenMeter gives Claude Code, Codex, OpenCode and Antigravity users one lightwei
 - Shows the official Antigravity 5H and 7D remaining allowance separately for each model group when the signed-in `agy` CLI reports it. Token tracking works without the CLI.
 - Refreshes the official Codex main quota every five minutes while locally active, every 30 minutes while idle, and on menu open with a shared 60-second debounce.
 - Aggregates daily, weekly, monthly, and all-time token counts, calls, and cost.
-- Breaks down mixed-source totals in field-level hover details.
+- Hover over tokens, calls or cost to see Gemini and Claude by model family across clients. Codex and other sources stay distinct; an unmapped Antigravity model is not relabeled Gemini or Claude.
+- Codex and Antigravity quotas share percentage, reset countdown and cycle-time columns. Either can appear without the other. [Antigravity quotas](https://antigravity.google/docs/plans/) are specific to that product, not a Google AI plan balance.
 - Uses incremental caches for quick refreshes after the first scan.
 - Supports USD and CNY price tables through `Resources/pricing.json`.
 
@@ -66,7 +67,7 @@ To create a release bundle without installing anything or changing `launchctl` s
 bash scripts/package.sh --arch universal --output-dir dist
 ```
 
-This produces `dist/TokenMeter.app` and `dist/TokenMeter-v0.2.15-macos-universal.zip` without writing to `/Applications`.
+This produces `dist/TokenMeter.app` and `dist/TokenMeter-v0.2.16-macos-universal.zip` without writing to `/Applications`.
 
 ## Signing, notarization, and Gatekeeper
 

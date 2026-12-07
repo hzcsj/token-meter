@@ -71,7 +71,7 @@ final class MenuUsageRowView: NSView {
         let tokenWidth: CGFloat
         let countWidth: CGFloat
         let costWidth: CGFloat
-        let contentWidth: CGFloat
+        var contentWidth: CGFloat
 
         static func calculate(labels: [String], usages: [DailyUsage], font: NSFont) -> ColumnWidths {
             let spaceWidth = textWidth(" ", font: font)
@@ -161,21 +161,35 @@ final class MenuUsageRowView: NSView {
 final class MenuQuotaRowView: NSView {
     override var allowsVibrancy: Bool { false }
 
-    convenience init(left: String, right: String, font: NSFont, color: NSColor, contentWidth: CGFloat) {
-        let leftWidth = textWidth(left, font: font) + MenuLayout.safeMargin
-        let rightWidth = textWidth(right, font: font) + MenuLayout.safeMargin
-        let minimumGap = textWidth("  ", font: font)
-        let contentWidth = max(contentWidth, leftWidth + minimumGap + rightWidth)
-        let rowWidth = MenuLayout.leftPad + contentWidth + MenuLayout.rightPad
-        let contentRight = MenuLayout.leftPad + contentWidth
+    struct Columns {
+        let label, remaining, countdown, timeShare, gap, content: CGFloat
 
-        self.init(frame: NSRect(x: 0, y: 0, width: rowWidth, height: MenuLayout.rowHeight))
+        init(lines: [MenuQuotaLine], font: NSFont, minimum: CGFloat) {
+            // Include the text cell's insets as well as the glyph advances.
+            func width(_ get: (MenuQuotaLine) -> String) -> CGFloat {
+                (lines.map { textWidth(get($0), font: font) }.max() ?? 0) + 5
+            }
+            label = width { $0.label }; remaining = width { $0.remaining }
+            countdown = width { $0.countdown }; timeShare = width { $0.timeShare }
+            gap = textWidth("  ", font: font)
+            content = max(minimum, label + remaining + countdown + timeShare + 2 * gap)
+        }
+    }
 
-        addSubview(makeField(text: left, font: font, color: color,
-                             x: MenuLayout.leftPad, width: leftWidth, alignment: .left))
-
-        addSubview(makeField(text: right, font: font, color: color,
-                             x: contentRight - rightWidth, width: rightWidth, alignment: .right))
+    convenience init(line: MenuQuotaLine, columns c: Columns, font: NSFont) {
+        let left = MenuLayout.leftPad, right = left + c.content
+        self.init(frame: NSRect(x: 0, y: 0, width: right + MenuLayout.rightPad, height: MenuLayout.rowHeight))
+        let fields: [(String, String, CGFloat, CGFloat, NSTextAlignment)] = [
+            ("label", line.label, left, c.label, .left),
+            ("remaining", line.remaining, left + c.label, c.remaining, .right),
+            ("countdown", line.countdown, right - c.timeShare - c.gap - c.countdown, c.countdown, .right),
+            ("time", line.timeShare, right - c.timeShare, c.timeShare, .right)
+        ]
+        for (id, text, x, width, alignment) in fields {
+            let field = makeField(text: text, font: font, color: line.color.nsColor, x: x, width: width, alignment: alignment)
+            field.identifier = NSUserInterfaceItemIdentifier("quota." + id)
+            addSubview(field)
+        }
     }
 
     override init(frame: NSRect) { super.init(frame: frame) }

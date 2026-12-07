@@ -76,6 +76,8 @@ struct UsageSummary: Codable, Equatable {
     let weekTotal: DailyUsage
     let monthTotal: DailyUsage
     let allTimeTotal: DailyUsage
+    // Older snapshots can display their totals immediately, before the first regrouping.
+    var familyDays: [String: [DailyUsage]]? = nil
 
     var today: DailyUsage? {
         byDay.first
@@ -138,7 +140,10 @@ struct CodexQuota: Codable, Equatable {
         }
 
         var displayData: (remainingPercent: Double, countdown: String, timePercent: Double) {
-            let now = Date()
+            displayData(at: Date())
+        }
+
+        func displayData(at now: Date) -> (remainingPercent: Double, countdown: String, timePercent: Double) {
             // A passed reset time is not evidence of a new 100% allowance.
             guard resetsAt > now else { return (remainingPercent, "已重置", 0) }
             let currentResetsAt = resetsAt

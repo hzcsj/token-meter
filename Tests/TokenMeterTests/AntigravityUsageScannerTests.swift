@@ -485,7 +485,8 @@ final class AntigravityUsageScannerTests: XCTestCase {
         let today = DateFormatter.yyyyMMdd.string(from: Date())
         let claude = makeSummary(days: [DailyUsage(date: today, tokens: 100, costCNY: 1.0, messageCount: 1)])
         let codex = makeSummary(days: [DailyUsage(date: today, tokens: 200, costCNY: 2.0, messageCount: 2)])
-        let antigravity = makeSummary(days: [DailyUsage(date: today, tokens: 400, costCNY: 3.5, messageCount: 4)])
+        var antigravity = makeSummary(days: [DailyUsage(date: today, tokens: 400, costCNY: 3.5, messageCount: 4)])
+        antigravity.familyDays = ["Gemini": antigravity.byDay]
 
         // 1) Absent Antigravity user: menu and tooltips remain identical to prior 3-source behavior.
         let absentMenu = MenuBuilder().build(
@@ -525,23 +526,23 @@ final class AntigravityUsageScannerTests: XCTestCase {
         XCTAssertEqual(tooltipRows("usage.tokens", in: combinedTodayRow), [
             MenuTooltipRow(name: "Claude Code", value: "100 Tok"),
             MenuTooltipRow(name: "Codex", value: "200 Tok"),
-            MenuTooltipRow(name: "Antigravity", value: "400 Tok"),
+            MenuTooltipRow(name: "Gemini", value: "400 Tok"),
             MenuTooltipRow(name: "合计", value: "700 Tok")
         ])
         XCTAssertEqual(tooltipRows("usage.count", in: combinedTodayRow), [
             MenuTooltipRow(name: "Claude Code", value: "1次"),
             MenuTooltipRow(name: "Codex", value: "2次"),
-            MenuTooltipRow(name: "Antigravity", value: "4次"),
+            MenuTooltipRow(name: "Gemini", value: "4次"),
             MenuTooltipRow(name: "合计", value: "7次")
         ])
         XCTAssertEqual(tooltipRows("usage.cost", in: combinedTodayRow), [
             MenuTooltipRow(name: "Claude Code", value: "¥1.00"),
             MenuTooltipRow(name: "Codex", value: "¥2.00"),
-            MenuTooltipRow(name: "Antigravity", value: "¥3.50"),
+            MenuTooltipRow(name: "Gemini", value: "¥3.50"),
             MenuTooltipRow(name: "合计", value: "¥6.50")
         ])
 
-        // 3) Sole Antigravity source renders usage rows with no multi-source tooltip.
+        // 3) A single model family remains identifiable on a Google-only Mac.
         let soleMenu = MenuBuilder().build(
             claudeUsage: nil,
             codexUsage: nil,
@@ -554,9 +555,9 @@ final class AntigravityUsageScannerTests: XCTestCase {
         XCTAssertEqual(field("usage.tokens", in: soleTodayRow)?.stringValue, "400 Tok")
         XCTAssertEqual(field("usage.count", in: soleTodayRow)?.stringValue, "4次")
         XCTAssertEqual(field("usage.cost", in: soleTodayRow)?.stringValue, "¥3.50")
-        XCTAssertNil(tooltipRows("usage.tokens", in: soleTodayRow))
-        XCTAssertNil(tooltipRows("usage.count", in: soleTodayRow))
-        XCTAssertNil(tooltipRows("usage.cost", in: soleTodayRow))
+        XCTAssertEqual(tooltipRows("usage.tokens", in: soleTodayRow)?.map(\.name), ["Gemini", "合计"])
+        XCTAssertEqual(tooltipRows("usage.count", in: soleTodayRow)?.map(\.name), ["Gemini", "合计"])
+        XCTAssertEqual(tooltipRows("usage.cost", in: soleTodayRow)?.map(\.name), ["Gemini", "合计"])
     }
 
     private func makeSummary(days: [DailyUsage]) -> UsageSummary {

@@ -101,13 +101,23 @@ enum AntigravityQuotaClient {
 actor AntigravityQuotaService {
     private var policy = CodexQuotaRefreshPolicy()
     private var groups: [AntigravityQuotaGroup] = []
-    private let sessionRoots = ["antigravity", "antigravity-cli"].map {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/\($0)/conversations")
+    private let clientRoots: [URL]
+    private let executableURL: () -> URL?
+    private let read: (URL) -> [AntigravityQuotaGroup]
+
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+         executableURL: @escaping () -> URL? = AntigravityQuotaClient.executableURL,
+         read: @escaping (URL) -> [AntigravityQuotaGroup] = { AntigravityQuotaClient.read($0) }) {
+        clientRoots = ["antigravity", "antigravity-cli"].map { home.appendingPathComponent(".gemini/\($0)") }
+        self.executableURL = executableURL
+        self.read = read
     }
 
     func refresh(_ trigger: CodexQuotaRefreshTrigger, now: Date = Date()) -> [AntigravityQuotaGroup] {
-        let sources = sessionRoots.filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !sources.isEmpty, let executable = AntigravityQuotaClient.executableURL() else { groups = []; return [] }
+        let clients = clientRoots.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !clients.isEmpty, let executable = executableURL() else { groups = []; return [] }
+        // A signed-in account may have quota before its first local conversation.
+        let sources = clients.map { $0.appendingPathComponent("conversations") }
         // Local activity only. Idle installations use the 30-minute interval.
         let recent = sources.contains { sessions in
             (try? FileManager.default.contentsOfDirectory(at: sessions,
@@ -119,7 +129,7 @@ actor AntigravityQuotaService {
             } ?? false
         }
         if policy.beginAttempt(trigger: trigger, isActive: recent, noSubscription: false, now: now) {
-            groups = AntigravityQuotaClient.read(executable)
+            groups = read(executable)
         }
         return groups.compactMap { group in
             let valid = group.windows.filter { ($0.reset ?? .distantFuture) > now }

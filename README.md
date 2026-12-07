@@ -8,13 +8,15 @@
   A native macOS menu bar app for tracking local AI coding token usage, estimated cost, and Codex quotas.
 </p>
 
-TokenMeter gives Claude Code, Codex, and OpenCode users one lightweight view of their local usage. It runs without a Dock icon, refreshes automatically, and keeps usage processing on the Mac.
+TokenMeter gives Claude Code, Codex, OpenCode and Antigravity users one lightweight view of their local usage. It runs without a Dock icon, refreshes automatically, and keeps usage processing on the Mac.
 
 ## Features
 
 - Tracks Claude Code usage from local JSONL session logs.
 - Tracks Codex usage and model-aware estimated cost from local sessions, including side and temporary chats found only in the local SQLite log database.
 - Reads OpenCode assistant usage from its local SQLite database, including live WAL data.
+- Counts completed Antigravity Desktop and CLI model steps. Gemini and Claude costs are API equivalents, not charges against a subscription.
+- Shows the official Antigravity 5H and 7D remaining allowance separately for each model group when the signed-in `agy` CLI reports it. Token tracking works without the CLI.
 - Refreshes the official Codex main quota every five minutes while locally active, every 30 minutes while idle, and on menu open with a shared 60-second debounce.
 - Aggregates daily, weekly, monthly, and all-time token counts, calls, and cost.
 - Breaks down mixed-source totals in field-level hover details.
@@ -64,7 +66,7 @@ To create a release bundle without installing anything or changing `launchctl` s
 bash scripts/package.sh --arch universal --output-dir dist
 ```
 
-This produces `dist/TokenMeter.app` and `dist/TokenMeter-v0.2.14-macos-universal.zip` without writing to `/Applications`.
+This produces `dist/TokenMeter.app` and `dist/TokenMeter-v0.2.15-macos-universal.zip` without writing to `/Applications`.
 
 ## Signing, notarization, and Gatekeeper
 
@@ -77,6 +79,7 @@ Do not disable Gatekeeper globally. In Finder, Control-click `TokenMeter.app`, c
 TokenMeter scans supported logs and databases locally and read-only:
 
 - Claude Code and Codex JSONL logs are opened for local parsing only.
+- Antigravity reads the canonical `brain/<conversation>/.system_generated/logs/transcript.jsonl` in `~/.gemini/antigravity/` and `~/.gemini/antigravity-cli/`. Exported copies, prompts and thinking text are not used to compute usage. Quotas come from `agy usage --json` with its existing sign-in, never inferred from token volume.
 - Codex and OpenCode SQLite databases are opened in read-only mode; TokenMeter does not checkpoint or mutate their WAL files.
 - Token usage, prompts, logs, and derived cost data are not uploaded by TokenMeter.
 - The incremental usage cache remains local under `~/Library/Caches/token-meter/`.
@@ -91,8 +94,8 @@ Every five minutes TokenMeter:
 1. Scans Claude Code assistant messages in `~/.claude/projects/**/*.jsonl`.
 2. Scans Codex sessions in `~/.codex/sessions/**/*.jsonl` and supplements them with deduplicated side or temporary chats from `~/.codex/logs_2.sqlite`.
 3. Reads OpenCode assistant messages from `~/.local/share/opencode/opencode.db` using a read-only SQLite connection.
-4. Calculates virtual cost using the bundled pricing table.
-5. Updates the menu bar summary, detailed history, and Codex quota windows.
+4. Reads completed Gemini and Claude steps from Antigravity. Uncached input, cache reads and output are counted separately; recorded output already includes reasoning.
+5. Calculates virtual cost using each record's date and the bundled price table; updates the summary, history and available quota windows.
 
 Set `OPENCODE_DB_PATH` to override the default OpenCode database location. Missing, corrupt, or incompatible rows are skipped without preventing the other sources from loading.
 
@@ -111,7 +114,7 @@ Model prices are defined in `Resources/pricing.json`:
 - `long_context_threshold` and `long_*` contain optional long-context rates.
 - `cache_write` and `service_tier_multipliers` describe Codex cache writes and per-model `fast`/`priority`/`ultrafast` rates.
 
-Virtual costs use official on-demand API rates, including publicly advertised model-wide pricing such as the GPT-5.6 Sol promotion (until November 30, 2026; post-promotion rates require re-verification, so no automatic reversion is inferred). Batch/Flex discounts, regional uplifts, and time-based cache-storage charges are excluded. Sonnet 5 remains $2/$10 per million input/output tokens; its planned September increase was canceled. Models whose names contain `dogfooding` are counted but remain free.
+Virtual costs use official on-demand API rates, including past promotions at the time of the request. GPT-5.6 Sol uses its verified post-promotion rates from December 1, 2026. Batch/Flex discounts, regional uplifts, and time-based cache-storage charges are excluded. Sonnet 5 remains $2/$10 per million input/output tokens; its planned September increase was canceled. Models whose names contain `dogfooding` are counted but remain free.
 
 The September 5, 2026 catalog adds GPT-6 Astra and Claude Fable/Mythos 5.1. GPT-6 Astra costs $10 input / $1 cache read / $12.50 cache write / $50 output per million tokens, with long-context rates above 272K input tokens and 2× API Fast/Priority rates. Fable/Mythos 5.1 cost $10 input / $50 output with $0.25 cache reads; their 5m/1h cache-write rates remain $12.50/$20. Sources: [OpenAI pricing](https://developers.openai.com/api/docs/pricing), [OpenAI changelog](https://developers.openai.com/api/docs/changelog), and [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing).
 
@@ -149,6 +152,8 @@ The November 13 catalog adds Fable/Mythos 5.2, Gemini 4 Carbon and Hydrogen, plu
 The November 18 catalog (0.2.13) adds GPT-6.2 Astra/Sol to general and Codex mappings, including long-context prices and the dated Ultrafast promotion. It also adds Qwen4 Max and updates Qwen3.7 Plus pricing while preserving earlier estimates. See the [November 18 pricing audit](docs/pricing-2026-11-18.md) for official sources, Pacific-time boundaries and scope.
 
 The [November 25 pricing audit](docs/pricing-2026-11-25.md) adds Gemini 4 Neon and extends DeepSeek holiday pricing through 2027. Subscription quota is independent of these API-equivalent estimates.
+
+The [December 7 pricing audit](docs/pricing-2026-12-07.md) adds Qwen4-35B-A3B and GLM-5.4, and archives the previous GPT-5.6 Sol promotion.
 
 ## Development
 

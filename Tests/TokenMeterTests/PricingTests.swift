@@ -2,6 +2,7 @@ import XCTest
 @testable import TokenMeter
 
 final class PricingTests: XCTestCase {
+    private let promoDate = ISO8601DateFormatter().date(from: "2026-11-15T00:00:00Z")!
     private func pricing() throws -> Pricing {
         let json = #"""
         {
@@ -57,7 +58,7 @@ final class PricingTests: XCTestCase {
             output: 1_000_000,
             reasoning: 500_000,
             model: "gpt-5.6-sol",
-            serviceTier: "default"
+            serviceTier: "default", at: promoDate
         )
         XCTAssertEqual(cost, 140, accuracy: 0.000_001)
     }
@@ -70,7 +71,7 @@ final class PricingTests: XCTestCase {
             output: 0,
             reasoning: 0,
             model: "gpt-5.6-sol",
-            serviceTier: "default"
+            serviceTier: "default", at: promoDate
         )
         let fast = PricingEngine.shared.calculateCodexCNY(
             input: 100_000,
@@ -79,7 +80,7 @@ final class PricingTests: XCTestCase {
             output: 0,
             reasoning: 0,
             model: "gpt-5.6-sol",
-            serviceTier: "fast"
+            serviceTier: "fast", at: promoDate
         )
         let priority = PricingEngine.shared.calculateCodexCNY(
             input: 100_000,
@@ -88,7 +89,7 @@ final class PricingTests: XCTestCase {
             output: 0,
             reasoning: 0,
             model: "gpt-5.6-sol",
-            serviceTier: "priority"
+            serviceTier: "priority", at: promoDate
         )
 
         XCTAssertEqual(standard, 3.5, accuracy: 0.000_001)

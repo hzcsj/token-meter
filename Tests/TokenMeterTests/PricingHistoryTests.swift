@@ -30,7 +30,7 @@ final class PricingHistoryTests: XCTestCase {
         let pricing = try catalog()
         let old = pricing.findCodexModelPrice("gpt-5.6-sol", at: date("2026-07-29T23:59:59Z"))
         let middle = pricing.findCodexModelPrice("gpt-5.6-sol", at: date("2026-07-30T00:00:00Z"))
-        let current = pricing.findCodexModelPrice("gpt-5.6-sol")
+        let current = pricing.findCodexModelPrice("gpt-5.6-sol", at: date("2026-11-30T23:59:59Z"))
         XCTAssertEqual(old.serviceTierMultiplier("fast"), 2.5)
         XCTAssertEqual(middle.serviceTierMultiplier("fast"), 2)
         XCTAssertEqual(middle.serviceTierMultiplier("priority"), 2)

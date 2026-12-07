@@ -17,6 +17,8 @@ final class StatusBarManager: NSObject, NSMenuDelegate {
     private let localUsageService = LocalUsageService()
     private let codexQuotaService = CodexQuotaService()
     private let codexActivityMonitor = CodexActivityMonitor()
+    private let antigravityQuotaService = AntigravityQuotaService()
+    private var antigravityQuota: [AntigravityQuotaGroup] = []
     private var liveCodexQuota: CodexQuotaReadResult = .unavailable
 
     private let refreshInterval: TimeInterval = 300
@@ -95,6 +97,13 @@ final class StatusBarManager: NSObject, NSMenuDelegate {
 
     private func refreshQuota(trigger: CodexQuotaRefreshTrigger) {
         Task {
+            let groups = await antigravityQuotaService.refresh(trigger)
+            if groups != antigravityQuota {
+                antigravityQuota = groups
+                renderUI()
+            }
+        }
+        Task {
             let active = await codexActivityMonitor.isActive()
             let result = await codexQuotaService.refresh(trigger: trigger, isActive: active)
             await MainActor.run {
@@ -117,14 +126,19 @@ final class StatusBarManager: NSObject, NSMenuDelegate {
         guard let button = statusItem.button else { return }
 
         let snapshot = localUsageService.snapshot
-        let mergedUsage = menuBuilder.mergeUsage([snapshot?.claude, snapshot?.codex, snapshot?.openCode])
+        let mergedUsage = menuBuilder.mergeUsage([
+            snapshot?.claude,
+            snapshot?.codex,
+            snapshot?.openCode,
+            snapshot?.antigravity
+        ])
 
         let image: NSImage
         let todayStr = DateFormatter.yyyyMMdd.string(from: Date())
         if localUsageService.isLoading {
             image = titleRenderer.renderLoading()
         } else if let today = mergedUsage?.byDay.first, today.date == todayStr {
-            image = titleRenderer.renderLocalUsage(tokens: today.tokens, cost: today.costCNY)
+            image = titleRenderer.renderLocalUsage(tokens: today.tokens, cost: today.costCNY, unpriced: today.unpriced == true)
         } else {
             image = titleRenderer.renderLocalUsage(tokens: 0, cost: 0)
         }
@@ -137,7 +151,9 @@ final class StatusBarManager: NSObject, NSMenuDelegate {
             claudeUsage: snapshot?.claude,
             codexUsage: snapshot?.codex,
             openCodeUsage: snapshot?.openCode,
+            antigravityUsage: snapshot?.antigravity,
             codexQuota: displayedCodexQuota(live: liveCodexQuota, local: snapshot?.codexQuota),
+            antigravityQuota: antigravityQuota,
             isUsageLoading: localUsageService.isLoading,
             settingsMenuItem: settingsMenuItem
         )

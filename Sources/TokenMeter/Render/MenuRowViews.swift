@@ -80,7 +80,7 @@ final class MenuUsageRowView: NSView {
             let labelWidth = (labels.map { textWidth($0, font: font) }.max() ?? 0) + safe
             let tokenWidth = (usages.map { textWidth(humanizeTokens($0.tokens) + " Tok", font: font) }.max() ?? 0) + safe
             let countWidth = (usages.map { textWidth(humanizeCount($0.messageCount) + "次", font: font) }.max() ?? 0) + safe
-            let costWidth  = (usages.map { textWidth(formatCost($0.costCNY, tokens: $0.tokens), font: font) }.max() ?? 0) + safe
+            let costWidth  = (usages.map { textWidth($0.displayCost, font: font) }.max() ?? 0) + safe
 
             let contentWidth = labelWidth
                 + spaceWidth * 2
@@ -156,14 +156,6 @@ final class MenuUsageRowView: NSView {
         return String(format: "%.1fk", Double(count) / 1000.0)
     }
 
-    private static func formatCost(_ cost: Double, tokens: Int) -> String {
-        if cost == 0 && tokens > 0 { return "Free" }
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.minimumFractionDigits = 2
-        f.maximumFractionDigits = 2
-        return "¥\(f.string(from: NSNumber(value: cost))!)"
-    }
 }
 
 final class MenuQuotaRowView: NSView {

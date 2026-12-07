@@ -221,6 +221,147 @@ extension Pricing {
         return modelsUSD[key] ?? modelsUSD[fallbackModel] ?? modelsUSD.values.first!
     }
 
+    func findKnownModelPrice(_ model: String, at timestamp: Date? = nil) -> ModelPrice? {
+        guard let key = resolveKnownModelKey(model) else { return nil }
+
+        let timestamp = timestamp ?? Date()
+        if let history = priceHistory?.filter({
+               timestamp < $0.effectiveUntil && $0.modelsUSD?[key] != nil
+           }).min(by: { $0.effectiveUntil < $1.effectiveUntil }),
+           let price = history.modelsUSD?[key] {
+            return price
+        }
+        return modelsUSD[key]
+    }
+
+    func resolveKnownModelKey(_ model: String) -> String? {
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if modelsUSD[trimmed] != nil { return trimmed }
+
+        let unqualified: String
+        if let slash = trimmed.lastIndex(of: "/") {
+            unqualified = String(trimmed[trimmed.index(after: slash)...])
+        } else {
+            unqualified = trimmed
+        }
+        guard !unqualified.isEmpty else { return nil }
+
+        let lowered = unqualified.lowercased()
+        if let match = matchCatalogKey(lowered) { return match }
+
+        let withoutBrackets = stripBracketedTags(from: lowered)
+        let normalized = normalizeModelDelimiters(withoutBrackets)
+        guard !normalized.isEmpty else { return nil }
+        if let match = matchCatalogKey(normalized) { return match }
+
+        let reasoningSuffixes = [
+            "-non-thinking",
+            "-no-thinking",
+            "-extra-high",
+            "-very-high",
+            "-reasoning",
+            "-thinking",
+            "-minimal",
+            "-medium",
+            "-effort",
+            "-xhigh",
+            "-high",
+            "-none",
+            "-low",
+            "-med",
+            "-max",
+            "-off"
+        ]
+
+        var candidate = normalized
+        while true {
+            var stripped = false
+            for suffix in reasoningSuffixes where candidate.hasSuffix(suffix) {
+                let next = String(candidate.dropLast(suffix.count))
+                guard !next.isEmpty else { continue }
+                candidate = next
+                stripped = true
+                if let match = matchCatalogKey(candidate) { return match }
+                break
+            }
+            if !stripped, let withoutDate = stripTrailingDateSuffix(from: candidate) {
+                candidate = withoutDate
+                stripped = true
+                if let match = matchCatalogKey(candidate) { return match }
+            }
+            if !stripped {
+                break
+            }
+        }
+
+        return nil
+    }
+
+    private func matchCatalogKey(_ candidate: String) -> String? {
+        if modelsUSD[candidate] != nil { return candidate }
+        if candidate.hasPrefix("claude-"), candidate.contains(".") {
+            let hyphenated = candidate.replacingOccurrences(of: ".", with: "-")
+            if modelsUSD[hyphenated] != nil { return hyphenated }
+        }
+        return nil
+    }
+
+    private func stripBracketedTags(from value: String) -> String {
+        var result = ""
+        var depth = 0
+        for char in value {
+            if char == "[" {
+                depth += 1
+            } else if char == "]" {
+                if depth > 0 { depth -= 1 }
+            } else if depth == 0 {
+                result.append(char)
+            }
+        }
+        return result
+    }
+
+    private func normalizeModelDelimiters(_ value: String) -> String {
+        var result = ""
+        var previousWasHyphen = false
+        for char in value {
+            if char.isWhitespace || char == "_" || char == "(" || char == ")" ||
+               char == "," || char == ":" || char == "@" || char == "-" {
+                if !result.isEmpty && !previousWasHyphen {
+                    result.append("-")
+                    previousWasHyphen = true
+                }
+            } else {
+                result.append(char)
+                previousWasHyphen = false
+            }
+        }
+        while result.last == "-" {
+            result.removeLast()
+        }
+        return result
+    }
+
+    private func stripTrailingDateSuffix(from value: String) -> String? {
+        let chars = Array(value)
+        if chars.count > 11,
+           chars[chars.count - 11] == "-",
+           chars[chars.count - 6] == "-",
+           chars[chars.count - 3] == "-",
+           chars[(chars.count - 10)..<(chars.count - 6)].allSatisfy(\.isASCIIDigit),
+           chars[(chars.count - 5)..<(chars.count - 3)].allSatisfy(\.isASCIIDigit),
+           chars[(chars.count - 2)..<chars.count].allSatisfy(\.isASCIIDigit) {
+            return String(chars.dropLast(11))
+        }
+        if chars.count > 9,
+           chars[chars.count - 9] == "-",
+           chars[(chars.count - 8)..<chars.count].allSatisfy(\.isASCIIDigit) {
+            return String(chars.dropLast(9))
+        }
+        return nil
+    }
+
     func timeMultiplier(for price: ModelPrice, at timestamp: Date) -> Double {
         guard let key = price.timeSchedule, let schedule = timeSchedules?[key] else { return 1 }
         return schedule.multiplier(at: timestamp)
@@ -248,5 +389,11 @@ private extension String {
         let suffix = dropFirst(baseModel.count)
         return suffix.hasPrefix("-") || suffix.hasPrefix("[") ||
             suffix.hasPrefix(":") || suffix.hasPrefix("@")
+    }
+}
+
+private extension Character {
+    var isASCIIDigit: Bool {
+        isASCII && isNumber
     }
 }

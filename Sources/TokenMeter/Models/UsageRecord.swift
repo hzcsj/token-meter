@@ -7,11 +7,13 @@ struct UsageRecord: Codable, Equatable {
     let tokens: TokenUsage
     let costCNY: Double
     let source: Source
+    var unpriced: Bool? = nil
 
     enum Source: String, Codable {
         case claude
         case codex
         case opencode
+        case antigravity
     }
 
     struct TokenUsage: Codable, Equatable {
@@ -32,6 +34,17 @@ struct DailyUsage: Codable, Equatable {
     let tokens: Int
     let costCNY: Double
     let messageCount: Int
+    var unpriced: Bool? = nil
+
+    var displayCost: String {
+        if unpriced == true && costCNY == 0 { return "待定价" }
+        if costCNY == 0 && tokens > 0 { return "Free" }
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.minimumFractionDigits = 2
+        f.maximumFractionDigits = 2
+        return (unpriced == true ? "≥¥" : "¥") + (f.string(from: NSNumber(value: costCNY)) ?? String(costCNY))
+    }
 
     var label: String {
         let formatter = DateFormatter()

@@ -10,9 +10,10 @@ struct TitleRenderer {
             ?? NSFont.monospacedSystemFont(ofSize: fontPt, weight: .regular)
     }
 
-    func renderLocalUsage(tokens: Int, cost: Double) -> NSImage {
+    func renderLocalUsage(tokens: Int, cost: Double, unpriced: Bool = false) -> NSImage {
         let tokenStr = humanizeTokens(tokens)
-        let costStr = cost == 0 && tokens > 0 ? "Free" : "¥\(Int(cost))"
+        let costStr = unpriced ? (cost == 0 ? "待定价" : "≥¥\(Int(cost))")
+            : (cost == 0 && tokens > 0 ? "Free" : "¥\(Int(cost))")
         return renderLines([tokenStr, costStr])
     }
 

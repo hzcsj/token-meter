@@ -40,14 +40,34 @@ final class PricingEngine {
     }
 
     func calculateCNY(usage: UsageRecord.TokenUsage, model: String, at timestamp: Date? = nil) -> Double {
-        if model.isEmpty ||
-           model == "<synthetic>" ||
-           model.lowercased().contains("dogfooding") {
+        if isZeroCostModel(model) {
             return 0.0
         }
 
         let timestamp = timestamp ?? Date()
         let price = pricing.findModelPrice(model, at: timestamp)
+        return calculateCNY(usage: usage, price: price, at: timestamp)
+    }
+
+    func calculateKnownCNY(usage: UsageRecord.TokenUsage, model: String, at timestamp: Date? = nil) -> Double? {
+        if isZeroCostModel(model) {
+            return 0.0
+        }
+
+        let timestamp = timestamp ?? Date()
+        guard let price = pricing.findKnownModelPrice(model, at: timestamp) else {
+            return nil
+        }
+        return calculateCNY(usage: usage, price: price, at: timestamp)
+    }
+
+    private func isZeroCostModel(_ model: String) -> Bool {
+        model.isEmpty ||
+            model == "<synthetic>" ||
+            model.lowercased().contains("dogfooding")
+    }
+
+    private func calculateCNY(usage: UsageRecord.TokenUsage, price: Pricing.ModelPrice, at timestamp: Date) -> Double {
         let rate = price.isCNY ? 1.0 : pricing.meta.exchangeRateUSDtoCNY
         let contextInput = max(0, usage.input)
             + max(0, usage.cacheWrite5m)

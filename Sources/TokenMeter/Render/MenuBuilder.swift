@@ -8,6 +8,7 @@ struct MenuBuilder {
         let claude: DailyUsage
         let codex: DailyUsage
         let openCode: DailyUsage
+        let antigravity: DailyUsage
         let total: DailyUsage
     }
 
@@ -15,12 +16,14 @@ struct MenuBuilder {
         let claude: UsageSummary?
         let codex: UsageSummary?
         let openCode: UsageSummary?
+        let antigravity: UsageSummary?
 
         func breakdown(for total: DailyUsage) -> SourceBreakdown {
             SourceBreakdown(
                 claude: usage(for: total, in: claude),
                 codex: usage(for: total, in: codex),
                 openCode: usage(for: total, in: openCode),
+                antigravity: usage(for: total, in: antigravity),
                 total: total
             )
         }
@@ -41,7 +44,9 @@ struct MenuBuilder {
         claudeUsage: UsageSummary?,
         codexUsage: UsageSummary?,
         openCodeUsage: UsageSummary?,
+        antigravityUsage: UsageSummary? = nil,
         codexQuota: CodexQuota?,
+        antigravityQuota: [AntigravityQuotaGroup] = [],
         isUsageLoading: Bool = false,
         settingsMenuItem: NSMenuItem? = nil
     ) -> NSMenu {
@@ -51,17 +56,31 @@ struct MenuBuilder {
         addVerticalPadding(to: menu)
 
         let now = Date()
-        let mergedUsage = mergeUsage([claudeUsage, codexUsage, openCodeUsage], now: now)
+        let mergedUsage = mergeUsage([claudeUsage, codexUsage, openCodeUsage, antigravityUsage], now: now)
         let sourceSummaries = SourceSummaries(
             claude: normalizedSummary(claudeUsage, now: now),
             codex: normalizedSummary(codexUsage, now: now),
-            openCode: normalizedSummary(openCodeUsage, now: now)
+            openCode: normalizedSummary(openCodeUsage, now: now),
+            antigravity: normalizedSummary(antigravityUsage, now: now)
         )
         let columns = mergedUsage.map { calculateColumns(usage: $0) }
 
         if let quota = codexQuota {
             addCodexQuotaSection(quota, to: menu, columns: columns)
             menu.addItem(NSMenuItem.separator())
+        }
+
+        for group in antigravityQuota {
+            let windows = group.windows.filter { ($0.reset ?? .distantFuture) > now }
+            guard !windows.isEmpty else { continue }
+            addTextRow("🔋 Antigravity · \(group.name)", color: .secondary, font: smallFont, to: menu)
+            for window in windows {
+                let remaining = String(format: "%.1f%%", window.fraction * 100)
+                let reset = window.reset.map { "   \(DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short)) 重置" } ?? ""
+                addTextRow("\(window.label) 额度剩余：\(remaining)\(reset)",
+                           color: window.fraction <= 0.1 ? .red : .primary, font: monoFont, to: menu)
+            }
+            menu.addItem(.separator())
         }
 
         if let usage = mergedUsage {
@@ -163,7 +182,7 @@ struct MenuBuilder {
         let labelText = label ?? usage.label
         let tokenText = humanizeTokens(usage.tokens)
         let countText = humanizeCount(usage.messageCount)
-        let costText = formatCost(usage.costCNY, tokens: usage.tokens)
+        let costText = usage.displayCost
         let tooltips = makeFieldTooltips(sources.breakdown(for: usage))
 
         let item = NSMenuItem()
@@ -192,7 +211,8 @@ struct MenuBuilder {
         let activeSources: [(name: String, usage: DailyUsage)] = [
             ("Claude Code", breakdown.claude),
             ("Codex", breakdown.codex),
-            ("OpenCode", breakdown.openCode)
+            ("OpenCode", breakdown.openCode),
+            ("Antigravity", breakdown.antigravity)
         ].filter { $0.usage.messageCount > 0 }
 
         guard activeSources.count >= 2 else { return nil }
@@ -200,7 +220,7 @@ struct MenuBuilder {
         return MenuUsageRowView.FieldTooltips(
             tokens: sourceTooltip(activeSources, total: breakdown.total) { "\(humanizeTokens($0.tokens)) Tok" },
             count: sourceTooltip(activeSources, total: breakdown.total) { "\(humanizeCount($0.messageCount))次" },
-            cost: sourceTooltip(activeSources, total: breakdown.total) { formatCost($0.costCNY, tokens: $0.tokens) }
+            cost: sourceTooltip(activeSources, total: breakdown.total) { $0.displayCost }
         )
     }
 
@@ -218,9 +238,11 @@ struct MenuBuilder {
         guard !availableSummaries.isEmpty else { return nil }
 
         var mergedByDay: [String: (tokens: Int, cost: Double, messages: Int)] = [:]
+        var unpricedDays = Set<String>()
 
         for summary in availableSummaries {
             for day in summary.byDay {
+                if day.unpriced == true { unpricedDays.insert(day.date) }
                 if let existing = mergedByDay[day.date] {
                     mergedByDay[day.date] = (
                         tokens: existing.tokens + day.tokens,
@@ -242,7 +264,7 @@ struct MenuBuilder {
                 date: date,
                 tokens: data.tokens,
                 costCNY: data.cost,
-                messageCount: data.messages
+                messageCount: data.messages, unpriced: unpricedDays.contains(date) ? true : nil
             )
         }.sorted { $0.date > $1.date }
 
@@ -262,7 +284,8 @@ struct MenuBuilder {
             date: "week",
             tokens: weekRows.reduce(0) { $0 + $1.tokens },
             costCNY: weekRows.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: weekRows.reduce(0) { $0 + $1.messageCount }
+            messageCount: weekRows.reduce(0) { $0 + $1.messageCount },
+            unpriced: weekRows.contains { $0.unpriced == true } ? true : nil
         )
 
         let monthPrefix = String(todayStr.prefix(7))
@@ -271,14 +294,16 @@ struct MenuBuilder {
             date: "month",
             tokens: monthRows.reduce(0) { $0 + $1.tokens },
             costCNY: monthRows.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: monthRows.reduce(0) { $0 + $1.messageCount }
+            messageCount: monthRows.reduce(0) { $0 + $1.messageCount },
+            unpriced: monthRows.contains { $0.unpriced == true } ? true : nil
         )
 
         let allTimeTotal = DailyUsage(
             date: "all",
             tokens: byDay.reduce(0) { $0 + $1.tokens },
             costCNY: byDay.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: byDay.reduce(0) { $0 + $1.messageCount }
+            messageCount: byDay.reduce(0) { $0 + $1.messageCount },
+            unpriced: unpricedDays.isEmpty ? nil : true
         )
 
         return UsageSummary(
@@ -318,15 +343,6 @@ struct MenuBuilder {
     private func humanizeCount(_ count: Int) -> String {
         if count < 10_000 { return "\(count)" }
         return String(format: "%.1fk", Double(count) / 1000.0)
-    }
-
-    private func formatCost(_ cost: Double, tokens: Int) -> String {
-        if cost == 0 && tokens > 0 { return "Free" }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.minimumFractionDigits = 2
-        formatter.maximumFractionDigits = 2
-        return "¥\(formatter.string(from: NSNumber(value: cost))!)"
     }
 
     private func isCJK(_ char: Character) -> Bool {

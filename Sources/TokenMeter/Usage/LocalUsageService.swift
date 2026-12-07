@@ -4,7 +4,22 @@ struct LocalUsageSnapshot: Codable, Equatable {
     let claude: UsageSummary?
     let codex: UsageSummary?
     let openCode: UsageSummary?
+    let antigravity: UsageSummary?
     let codexQuota: CodexQuota?
+
+    init(
+        claude: UsageSummary?,
+        codex: UsageSummary?,
+        openCode: UsageSummary?,
+        antigravity: UsageSummary? = nil,
+        codexQuota: CodexQuota?
+    ) {
+        self.claude = claude
+        self.codex = codex
+        self.openCode = openCode
+        self.antigravity = antigravity
+        self.codexQuota = codexQuota
+    }
 }
 
 struct UsageSnapshotStore {
@@ -35,6 +50,7 @@ private actor LocalUsageScanner {
     private lazy var claude = ClaudeUsageScanner()
     private lazy var codex = CodexUsageScanner()
     private lazy var openCode = OpenCodeUsageScanner()
+    private lazy var antigravity = AntigravityUsageScanner()
 
     func scan() -> LocalUsageSnapshot {
         // Worker actors do not have the main run loop's frequent autorelease drain.
@@ -42,8 +58,13 @@ private actor LocalUsageScanner {
         autoreleasepool {
             let claudeUsage = claude.scan()
             let (codexUsage, quota) = codex.scan()
-            return LocalUsageSnapshot(claude: claudeUsage, codex: codexUsage,
-                                      openCode: openCode.scan(), codexQuota: quota)
+            return LocalUsageSnapshot(
+                claude: claudeUsage,
+                codex: codexUsage,
+                openCode: openCode.scan(),
+                antigravity: antigravity.scan(),
+                codexQuota: quota
+            )
         }
     }
 }
@@ -74,9 +95,13 @@ final class LocalUsageService {
         let updated = await scan()
         // Keep the previous complete snapshot visible until all sources finish.
         // A failed Codex source scan must not erase its last complete summary.
-        let retained = LocalUsageSnapshot(claude: updated.claude,
-            codex: updated.codex ?? snapshot?.codex, openCode: updated.openCode,
-            codexQuota: updated.codexQuota ?? snapshot?.codexQuota)
+        let retained = LocalUsageSnapshot(
+            claude: updated.claude,
+            codex: updated.codex ?? snapshot?.codex,
+            openCode: updated.openCode,
+            antigravity: updated.antigravity,
+            codexQuota: updated.codexQuota ?? snapshot?.codexQuota
+        )
         snapshot = retained
         store.save(retained)
         lastRefreshAt = Date()

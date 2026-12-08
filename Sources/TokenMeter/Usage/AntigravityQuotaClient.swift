@@ -11,10 +11,15 @@ struct AntigravityQuotaGroup: Equatable {
     }
     let name: String
     let windows: [Window]
+    var lastKnown = false
+}
+
+enum AntigravityQuotaRead: Equatable {
+    case observed([AntigravityQuotaGroup]), transientFailure, unverifiedAccount
 }
 
 enum AntigravityQuotaClient {
-    static func parse(_ data: Data) -> [AntigravityQuotaGroup] {
+    static func decode(_ data: Data, exitCode: Int32 = 0, diagnostic: Data = Data()) -> AntigravityQuotaRead {
         struct Envelope: Decodable {
             struct Command: Decodable {
                 struct Payload: Decodable {
@@ -35,21 +40,32 @@ enum AntigravityQuotaClient {
             let status: String
             let command: Command
         }
-        guard let result = try? JSONDecoder().decode(Envelope.self, from: data),
-              result.status == "SUCCESS", result.command.name == "usage" else { return [] }
+        guard exitCode == 0, let result = try? JSONDecoder().decode(Envelope.self, from: data),
+              result.status == "SUCCESS", result.command.name == "usage" else {
+            // Fail closed on auth errors and unknown responses. Never persist or log CLI text.
+            let message = (String(decoding: data, as: UTF8.self) + " " + String(decoding: diagnostic, as: UTF8.self)).lowercased()
+            if ["unauthenticated", "unauthorized", "permission denied", "not logged in", "login required",
+                "sign in", "forbidden", "http 401", "http 403"].contains(where: message.contains) { return .unverifiedAccount }
+            return ["deadline exceeded", "timed out", "timeout", "no such host", "network is unreachable",
+                    "connection refused", "connection reset", "temporarily unavailable", "503 service unavailable",
+                    "too many requests"].contains(where: message.contains) ? .transientFailure : .unverifiedAccount
+        }
         let iso = ISO8601DateFormatter()
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return result.command.data.groups.compactMap { group in
+        return .observed(result.command.data.groups.compactMap { group in
             let windows: [AntigravityQuotaGroup.Window] = group.buckets.compactMap { bucket in
                 guard let fraction = bucket.remaining_fraction, (0...1).contains(fraction),
                       let id = bucket.window, let label = ["5h": "5H", "weekly": "7D"][id] else { return nil }
                 let reset = bucket.reset_time.flatMap { iso.date(from: $0) ?? fractional.date(from: $0) }
-                return .init(label: label, fraction: fraction, reset: reset)
+                // agy reports Unix epoch on a full, inactive window: its percentage is
+                // authoritative, but no new reset time has been scheduled.
+                let unscheduled = fraction == 1 && reset?.timeIntervalSince1970 == 0
+                return .init(label: label, fraction: fraction, reset: unscheduled ? nil : reset)
             }.sorted { $0.label < $1.label }
             guard !windows.isEmpty else { return nil }
             return .init(name: group.name, windows: windows)
-        }
+        })
     }
 
     static func executableURL() -> URL? {
@@ -61,53 +77,58 @@ enum AntigravityQuotaClient {
         return paths.first(where: fm.isExecutableFile(atPath:)).map { URL(fileURLWithPath: $0) }
     }
 
-    static func read(_ executable: URL, timeout: TimeInterval = 20) -> [AntigravityQuotaGroup] {
-        let p = Process(), pipe = Pipe()
+    static func read(_ executable: URL, timeout: TimeInterval = 20) -> AntigravityQuotaRead {
+        let p = Process(), pipe = Pipe(), errors = Pipe()
         p.executableURL = executable
         p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         p.arguments = ["usage", "--json"]
         p.standardInput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
+        p.standardError = errors
         p.standardOutput = pipe
-        do { try p.run() } catch { return [] }
+        do { try p.run() } catch { return .unverifiedAccount }
         defer {
             if p.isRunning { kill(p.processIdentifier, SIGKILL) }
             p.waitUntilExit()
             try? pipe.fileHandleForReading.close()
+            try? errors.fileHandleForReading.close()
         }
         try? pipe.fileHandleForWriting.close()
+        try? errors.fileHandleForWriting.close()
         let stop = ProcessInfo.processInfo.systemUptime + timeout
-        var data = Data()
+        var outputs = [Data(), Data()]
+        var fds = [pipe, errors].map { pollfd(fd: $0.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0) }
+        var buffer = [UInt8](repeating: 0, count: 8192)
         while ProcessInfo.processInfo.systemUptime < stop {
-            var fd = pollfd(fd: pipe.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
-            let ready = poll(&fd, 1, 100)
-            if ready < 0 { if errno == EINTR { continue }; return [] }
-            guard ready > 0 else { continue }
-            let bytes = pipe.fileHandleForReading.availableData
-            if bytes.isEmpty {
-                while p.isRunning && ProcessInfo.processInfo.systemUptime < stop {
-                    Thread.sleep(forTimeInterval: 0.01)
-                }
-                guard !p.isRunning, p.terminationStatus == 0 else { return [] }
-                return parse(data)
+            if fds.allSatisfy({ $0.fd < 0 }) && !p.isRunning {
+                return decode(outputs[0], exitCode: p.terminationStatus, diagnostic: outputs[1])
             }
-            guard data.count + bytes.count <= 512 * 1024 else { return [] }
-            data.append(bytes)
+            let ready = poll(&fds, 2, 100)
+            if ready < 0 { if errno == EINTR { continue }; return .transientFailure }
+            for i in fds.indices where fds[i].fd >= 0 && fds[i].revents != 0 {
+                let n = Darwin.read(fds[i].fd, &buffer, buffer.count)
+                if n < 0 { if errno == EINTR { continue }; return .transientFailure }
+                if n == 0 { fds[i].fd = -1; continue }
+                guard outputs[i].count + n <= 512 * 1024 else { return .unverifiedAccount }
+                outputs[i].append(contentsOf: buffer.prefix(n))
+            }
         }
-        return []
+        return .transientFailure
     }
 }
 
 actor AntigravityQuotaService {
     private var policy = CodexQuotaRefreshPolicy()
     private var groups: [AntigravityQuotaGroup] = []
+    private var lastSuccess: Date?
+    private var retryAt: Date?
+    private var retryDelay = 60.0
     private let clientRoots: [URL]
     private let executableURL: () -> URL?
-    private let read: (URL) -> [AntigravityQuotaGroup]
+    private let read: (URL) -> AntigravityQuotaRead
 
     init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
          executableURL: @escaping () -> URL? = AntigravityQuotaClient.executableURL,
-         read: @escaping (URL) -> [AntigravityQuotaGroup] = { AntigravityQuotaClient.read($0) }) {
+         read: @escaping (URL) -> AntigravityQuotaRead = { AntigravityQuotaClient.read($0) }) {
         clientRoots = ["antigravity", "antigravity-cli"].map { home.appendingPathComponent(".gemini/\($0)") }
         self.executableURL = executableURL
         self.read = read
@@ -115,7 +136,10 @@ actor AntigravityQuotaService {
 
     func refresh(_ trigger: CodexQuotaRefreshTrigger, now: Date = Date()) -> [AntigravityQuotaGroup] {
         let clients = clientRoots.filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !clients.isEmpty, let executable = executableURL() else { groups = []; return [] }
+        guard !clients.isEmpty, let executable = executableURL() else {
+            groups = []; lastSuccess = nil; retryAt = nil; retryDelay = 60; policy = .init()
+            return []
+        }
         // A signed-in account may have quota before its first local conversation.
         let sources = clients.map { $0.appendingPathComponent("conversations") }
         // Local activity only. Idle installations use the 30-minute interval.
@@ -128,12 +152,22 @@ actor AntigravityQuotaService {
                 return (0...300).contains(now.timeIntervalSince(mtime))
             } ?? false
         }
-        if policy.beginAttempt(trigger: trigger, isActive: recent, noSubscription: false, now: now) {
-            groups = read(executable)
+        let retryDue = retryAt.map { now >= $0 } ?? false
+        if policy.beginAttempt(trigger: retryDue ? .menu : trigger, isActive: recent, noSubscription: false, now: now) {
+            switch read(executable) {
+            case .observed(let fresh):
+                groups = fresh; lastSuccess = now; retryAt = nil; retryDelay = 60
+            case .unverifiedAccount:
+                groups = []; lastSuccess = nil; retryAt = nil; retryDelay = 60
+            case .transientFailure:
+                retryAt = now.addingTimeInterval(retryDelay)
+                retryDelay = min(retryDelay * 2, recent ? 300 : 1800)
+            }
         }
+        if retryAt != nil, let lastSuccess, !(0..<2700).contains(now.timeIntervalSince(lastSuccess)) { groups = [] }
         return groups.compactMap { group in
             let valid = group.windows.filter { ($0.reset ?? .distantFuture) > now }
-            return valid.isEmpty ? nil : .init(name: group.name, windows: valid)
+            return valid.isEmpty ? nil : .init(name: group.name, windows: valid, lastKnown: retryAt != nil)
         }
     }
 }

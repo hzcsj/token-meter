@@ -130,7 +130,7 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
         let client = home.appendingPathComponent(".gemini/antigravity-cli")
         let reply = google
         let service = AntigravityQuotaService(home: home, executableURL: { URL(fileURLWithPath: "/test/agy") },
-                                              read: { _ in reply })
+                                              read: { _ in .observed(reply) })
         let none = await service.refresh(.startup, now: now)
         XCTAssertTrue(none.isEmpty)
         try FileManager.default.createDirectory(at: client, withIntermediateDirectories: true)

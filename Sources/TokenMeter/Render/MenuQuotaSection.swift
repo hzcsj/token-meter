@@ -44,7 +44,8 @@ struct MenuQuotaSection {
             }
             guard !rows.isEmpty else { continue }
             let name = ["gemini models": "Gemini", "claude and gpt models": "Claude / GPT"][group.name.lowercased()] ?? group.name
-            result.append(Self(title: "🔋 Antigravity 额度 (\(name))", rows: rows))
+            let suffix = group.lastKnown ? " · 上次读取" : ""
+            result.append(Self(title: "🔋 Antigravity 额度 (\(name))\(suffix)", rows: rows))
         }
         return result
     }

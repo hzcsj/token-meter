@@ -8,6 +8,15 @@ struct AntigravityQuotaGroup: Equatable {
         let label: String
         let fraction: Double
         let reset: Date?
+
+        init(label: String, fraction: Double, reset: Date?) {
+            self.label = label
+            self.fraction = fraction
+            // For a full 5H bucket agy may return either the epoch or a moving
+            // "now + 5h". Neither is an active reset, even in a cached reading.
+            let unscheduled = fraction == 1 && (label == "5H" || reset?.timeIntervalSince1970 == 0)
+            self.reset = unscheduled ? nil : reset
+        }
     }
     let name: String
     let windows: [Window]
@@ -58,10 +67,7 @@ enum AntigravityQuotaClient {
                 guard let fraction = bucket.remaining_fraction, (0...1).contains(fraction),
                       let id = bucket.window, let label = ["5h": "5H", "weekly": "7D"][id] else { return nil }
                 let reset = bucket.reset_time.flatMap { iso.date(from: $0) ?? fractional.date(from: $0) }
-                // agy reports Unix epoch on a full, inactive window: its percentage is
-                // authoritative, but no new reset time has been scheduled.
-                let unscheduled = fraction == 1 && reset?.timeIntervalSince1970 == 0
-                return .init(label: label, fraction: fraction, reset: unscheduled ? nil : reset)
+                return .init(label: label, fraction: fraction, reset: reset)
             }.sorted { $0.label < $1.label }
             guard !windows.isEmpty else { return nil }
             return .init(name: group.name, windows: windows)

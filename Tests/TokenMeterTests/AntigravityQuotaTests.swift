@@ -42,6 +42,35 @@ final class AntigravityQuotaTests: XCTestCase {
         XCTAssertEqual(rows.map(\.countdown), ["—"])
     }
 
+    func testMovingFullFiveHourDeadlineAndActiveWindows() throws {
+        let iso = ISO8601DateFormatter()
+        let start = Date(timeIntervalSince1970: 1_796_620_800)
+        let activeReset = start.addingTimeInterval(3600)
+        for offset in [0.0, 13.0] {
+            let now = start.addingTimeInterval(offset)
+            let placeholder = iso.string(from: now.addingTimeInterval(5 * 3600))
+            let fixed = iso.string(from: activeReset)
+            let data = Data("""
+            {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+                {"name":"Gemini Models","buckets":[
+                    {"window":"5h","remaining_fraction":1,"reset_time":"\(placeholder)"},
+                    {"window":"weekly","remaining_fraction":1,"reset_time":"\(fixed)"}]},
+                {"name":"Other","buckets":[
+                    {"window":"5h","remaining_fraction":0.9999,"reset_time":"\(fixed)"}]}]}}}
+            """.utf8)
+            guard case .observed(let groups) = AntigravityQuotaClient.decode(data) else { return XCTFail() }
+            XCTAssertNil(groups[0].windows[0].reset)
+            XCTAssertEqual(groups[0].windows[1].reset, activeReset)
+            XCTAssertEqual(groups[1].windows[0].reset, activeReset)
+            let codex = CodexQuota(planType: "pro", model: "Codex", windows: [
+                .init(sourceSlot: "primary", usedPercent: 0, windowMinutes: 300, resetsAt: activeReset)])
+            let rows = MenuQuotaSection.sections(codex: codex, google: groups, now: now).flatMap(\.rows)
+            XCTAssertEqual(rows.map(\.remaining), ["100%", "100%", "100%", "<100%"])
+            XCTAssertEqual(rows.map { $0.countdown == "—" }, [false, true, false, false])
+            XCTAssertEqual(rows.map { $0.timeShare.isEmpty }, [false, true, false, false])
+        }
+    }
+
     func testNonzeroDiagnosticsDistinguishNetworkFromAuthAndUnknown() {
         for (text, expected): (String, AntigravityQuotaRead) in [
             ("dial: no such host", .transientFailure), ("context deadline exceeded", .transientFailure),

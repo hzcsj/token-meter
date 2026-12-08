@@ -54,7 +54,7 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
             }
         }
         let noReset = AntigravityQuotaGroup(name: "Gemini Models", windows: [
-            .init(label: "7D", fraction: 0.5, reset: nil), .init(label: "5H", fraction: 1, reset: now)])
+            .init(label: "7D", fraction: 0.5, reset: nil), .init(label: "5H", fraction: 0.99, reset: now)])
         let rows = MenuQuotaSection.sections(codex: nil, google: [noReset], now: now).flatMap(\.rows)
         XCTAssertEqual(rows.map(\.remaining), ["50%"])
         XCTAssertEqual(rows.map(\.countdown), ["—"])

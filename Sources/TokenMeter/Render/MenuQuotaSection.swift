@@ -7,10 +7,14 @@ struct MenuQuotaLine {
     let timeShare: String
     let color: MenuColor
 
-    init(label: String, remaining: Double, window: CodexQuota.Window?, now: Date) {
+    init(label: String, remaining: Double, window: CodexQuota.Window?, now: Date, distinguishFull: Bool = false) {
         self.label = "\(label) 额度剩余："
         let rounded = (remaining * 10).rounded() / 10
-        self.remaining = rounded == rounded.rounded() ? String(format: "%.0f%%", rounded) : String(format: "%.1f%%", rounded)
+        if distinguishFull && remaining < 100 && rounded == 100 {
+            self.remaining = "<100%"
+        } else {
+            self.remaining = rounded == rounded.rounded() ? String(format: "%.0f%%", rounded) : String(format: "%.1f%%", rounded)
+        }
         guard let data = window?.displayData(at: now) else {
             countdown = "—"; timeShare = ""; color = .primary
             return
@@ -40,7 +44,8 @@ struct MenuQuotaSection {
                 // A missing reset isn't evidence of a new full period. Show only what the CLI returned.
                 let window = item.reset.map { CodexQuota.Window(sourceSlot: item.label, usedPercent: (1 - item.fraction) * 100,
                                                                 windowMinutes: minutes, resetsAt: $0) }
-                return MenuQuotaLine(label: item.label, remaining: item.fraction * 100, window: window, now: now)
+                return MenuQuotaLine(label: item.label, remaining: item.fraction * 100, window: window, now: now,
+                                     distinguishFull: item.label == "5H")
             }
             guard !rows.isEmpty else { continue }
             let name = ["gemini models": "Gemini", "claude and gpt models": "Claude / GPT"][group.name.lowercased()] ?? group.name

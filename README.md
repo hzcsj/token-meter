@@ -68,7 +68,7 @@ To create a release bundle without installing anything or changing `launchctl` s
 bash scripts/package.sh --arch universal --output-dir dist
 ```
 
-This produces `dist/TokenMeter.app` and `dist/TokenMeter-v0.2.18-macos-universal.zip` without writing to `/Applications`.
+This produces `dist/TokenMeter.app` and `dist/TokenMeter-v0.2.19-macos-universal.zip` without writing to `/Applications`.
 
 ## Signing, notarization, and Gatekeeper
 
@@ -156,6 +156,8 @@ The November 18 catalog (0.2.13) adds GPT-6.2 Astra/Sol to general and Codex map
 The [November 25 pricing audit](docs/pricing-2026-11-25.md) adds Gemini 4 Neon and extends DeepSeek holiday pricing through 2027. Subscription quota is independent of these API-equivalent estimates.
 
 The [December 7 pricing audit](docs/pricing-2026-12-07.md) adds Qwen4-35B-A3B and GLM-5.4, and archives the previous GPT-5.6 Sol promotion.
+
+The [December 14 pricing audit](docs/pricing-2026-12-14.md) adds GPT-6.3 Astra to the general and Codex mappings, with long-context rates and 2× Fast/Priority and no Ultrafast tier.
 
 ## Development
 

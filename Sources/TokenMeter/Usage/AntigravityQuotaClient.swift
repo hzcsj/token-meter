@@ -8,14 +8,26 @@ struct AntigravityQuotaGroup: Equatable {
         let label: String
         let fraction: Double
         let reset: Date?
+        /// The reset exactly as agy reported it (epoch excluded), kept so the service can tell
+        /// a real, stable deadline from the moving "now + 5h" placeholder across two reads.
+        let observedReset: Date?
 
         init(label: String, fraction: Double, reset: Date?) {
             self.label = label
             self.fraction = fraction
+            self.observedReset = reset?.timeIntervalSince1970 == 0 ? nil : reset
             // For a full 5H bucket agy may return either the epoch or a moving
             // "now + 5h". Neither is an active reset, even in a cached reading.
             let unscheduled = fraction == 1 && (label == "5H" || reset?.timeIntervalSince1970 == 0)
             self.reset = unscheduled ? nil : reset
+        }
+
+        private init(label: String, fraction: Double, reset: Date?, observedReset: Date?) {
+            self.label = label; self.fraction = fraction; self.reset = reset; self.observedReset = observedReset
+        }
+
+        func revealingObservedReset() -> Window {
+            .init(label: label, fraction: fraction, reset: observedReset, observedReset: observedReset)
         }
     }
     let name: String
@@ -128,6 +140,8 @@ actor AntigravityQuotaService {
     private var lastSuccess: Date?
     private var retryAt: Date?
     private var retryDelay = 60.0
+    /// Last full-5H reset seen per group, used to confirm that a deadline is not moving.
+    private var fullFiveHour: [String: (at: Date, reset: Date)] = [:]
     private let clientRoots: [URL]
     private let executableURL: () -> URL?
     private let read: (URL) -> AntigravityQuotaRead
@@ -162,7 +176,7 @@ actor AntigravityQuotaService {
         if policy.beginAttempt(trigger: retryDue ? .menu : trigger, isActive: recent, noSubscription: false, now: now) {
             switch read(executable) {
             case .observed(let fresh):
-                groups = fresh; lastSuccess = now; retryAt = nil; retryDelay = 60
+                groups = confirmActiveFiveHour(fresh, now: now); lastSuccess = now; retryAt = nil; retryDelay = 60
             case .unverifiedAccount:
                 groups = []; lastSuccess = nil; retryAt = nil; retryDelay = 60
             case .transientFailure:
@@ -175,5 +189,27 @@ actor AntigravityQuotaService {
             let valid = group.windows.filter { ($0.reset ?? .distantFuture) > now }
             return valid.isEmpty ? nil : .init(name: group.name, windows: valid, lastKnown: retryAt != nil)
         }
+    }
+
+    /// agy can report remaining_fraction == 1 for a window that has already started (small use
+    /// is below its granularity) with a genuine reset, while an idle account returns a
+    /// "now + 5h" placeholder. A real deadline stays put between reads; the placeholder moves
+    /// with the clock. Reveal the countdown only once two reads at least 30s apart agree.
+    private func confirmActiveFiveHour(_ fresh: [AntigravityQuotaGroup], now: Date) -> [AntigravityQuotaGroup] {
+        var seen: [String: (at: Date, reset: Date)] = [:]
+        let result = fresh.map { group in
+            AntigravityQuotaGroup(name: group.name, windows: group.windows.map { window in
+                guard window.label == "5H", window.fraction == 1, window.reset == nil,
+                      let observed = window.observedReset, observed > now else { return window }
+                if let previous = fullFiveHour[group.name], abs(observed.timeIntervalSince(previous.reset)) <= 5 {
+                    seen[group.name] = previous
+                    return now.timeIntervalSince(previous.at) >= 30 ? window.revealingObservedReset() : window
+                }
+                seen[group.name] = (now, observed)
+                return window
+            }, lastKnown: group.lastKnown)
+        }
+        fullFiveHour = seen
+        return result
     }
 }

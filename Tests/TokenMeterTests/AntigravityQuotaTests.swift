@@ -144,4 +144,33 @@ final class AntigravityQuotaTests: XCTestCase {
         let expired = await service.refresh(.periodic, now: now.addingTimeInterval(2700))
         XCTAssertTrue(expired.isEmpty)
     }
+
+    func testStableFullFiveHourDeadlineIsRevealedButMovingOneIsNot() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".gemini/antigravity-cli"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let base = Date()
+        let real = base.addingTimeInterval(4 * 3600)
+        var moving = false
+        var clock = base
+        let service = AntigravityQuotaService(home: home, executableURL: { URL(fileURLWithPath: "/test/agy") }, read: { _ in
+            let reset = moving ? clock.addingTimeInterval(5 * 3600) : real
+            return .observed([.init(name: "Claude", windows: [.init(label: "5H", fraction: 1, reset: reset)])])
+        })
+        func reset(_ offset: Double) async -> Date? {
+            clock = base.addingTimeInterval(offset)
+            return await service.refresh(.menu, now: clock).first?.windows.first?.reset
+        }
+        let first = await reset(0)
+        XCTAssertNil(first)
+        let second = await reset(60)
+        XCTAssertEqual(second, real)
+        let third = await reset(360)
+        XCTAssertEqual(third, real)
+        moving = true
+        let moved = await reset(420)
+        XCTAssertNil(moved)
+        let movedAgain = await reset(480)
+        XCTAssertNil(movedAgain)
+    }
 }

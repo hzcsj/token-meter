@@ -27,6 +27,7 @@ struct MenuBuilder {
         codexUsage: UsageSummary?,
         openCodeUsage: UsageSummary?,
         antigravityUsage: UsageSummary? = nil,
+        qoderUsage: UsageSummary? = nil,
         codexQuota: CodexQuota?,
         antigravityQuota: [AntigravityQuotaGroup] = [],
         isUsageLoading: Bool = false,
@@ -38,9 +39,10 @@ struct MenuBuilder {
 
         addVerticalPadding(to: menu)
 
-        let mergedUsage = mergeUsage([claudeUsage, codexUsage, openCodeUsage, antigravityUsage], now: now)
+        let mergedUsage = mergeUsage([claudeUsage, codexUsage, openCodeUsage, antigravityUsage, qoderUsage], now: now)
         let sourceSummaries = tooltipSources([("Claude Code", claudeUsage), ("Codex", codexUsage),
-                                              ("OpenCode", openCodeUsage), ("待分类", antigravityUsage)], now: now)
+                                              ("OpenCode", openCodeUsage), ("Qoder", qoderUsage),
+                                              ("待分类", antigravityUsage)], now: now)
         var columns = mergedUsage.map { calculateColumns(usage: $0) }
         let sections = MenuQuotaSection.sections(codex: codexQuota, google: antigravityQuota, now: now)
         let headerWidth = sections.map { textWidth($0.title, font: smallFont) + MenuLayout.safeMargin }.max() ?? 0
@@ -147,15 +149,14 @@ struct MenuBuilder {
                 days[name, default: []].append(contentsOf: rows)
             }
         }
-        let order = ["Claude Code", "Codex", "OpenCode", "Gemini", "Claude", "GPT", "其他模型", "待分类"]
+        let order = ["Claude Code", "Codex", "OpenCode", "Qoder", "Gemini", "Claude", "GPT", "其他模型", "待分类"]
         return SourceSummaries(groups: order.compactMap { name in
             days[name].map { (name, mergeDays($0, now: now)) }
         })
     }
 
     private func makeFieldTooltips(_ sources: [(name: String, usage: DailyUsage)], total: DailyUsage) -> MenuUsageRowView.FieldTooltips? {
-        // A single Gemini/Claude row is useful too, especially on Google-only machines.
-        guard sources.count >= 2 || sources.contains(where: { ["Gemini", "Claude", "GPT"].contains($0.name) }) else { return nil }
+        guard sources.count >= 2 || sources.contains(where: { ["Gemini", "Claude", "GPT", "Qoder"].contains($0.name) }) else { return nil }
         return .init(
             tokens: sourceTooltip(sources, total: total) { "\(humanizeTokens($0.tokens)) Tok" },
             count: sourceTooltip(sources, total: total) { "\(humanizeCount($0.messageCount))次" },

@@ -19,7 +19,7 @@ struct AntigravityUsageScanner {
     }
 
     func scan(now: Date = Date()) -> UsageSummary? {
-        aggregate(scanRecords(), now: now)
+        UsageSummary.aggregate(scanRecords(), now: now)
     }
 
     func scanRecords() -> [UsageRecord] {
@@ -348,56 +348,5 @@ struct AntigravityUsageScanner {
         let clamped = fraction.count > 3 ? String(fraction.prefix(3)) : String(fraction)
         let normalized = String(str[..<afterDot]) + clamped + String(str[fractionEnd...])
         return fractional.date(from: normalized)
-    }
-
-    private func aggregate(_ records: [UsageRecord], now: Date) -> UsageSummary? {
-        guard !records.isEmpty else { return nil }
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-
-        var byDate: [String: DailyUsage] = [:]
-        var families = UsageFamilyRollup()
-        for record in records {
-            let date = formatter.string(from: record.timestamp)
-            families.add(record, day: date)
-            let existing = byDate[date]
-            byDate[date] = DailyUsage(
-                date: date,
-                tokens: (existing?.tokens ?? 0) + record.tokens.total,
-                costCNY: (existing?.costCNY ?? 0) + record.costCNY,
-                messageCount: (existing?.messageCount ?? 0) + 1,
-                unpriced: (existing?.unpriced == true || record.unpriced == true) ? true : nil
-            )
-        }
-
-        let byDay = byDate.values.sorted { $0.date > $1.date }
-
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-        let today = calendar.startOfDay(for: now)
-        let weekStart = calendar.date(byAdding: .day, value: -6, to: today)!
-        let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: now))!
-
-        let weekRecords = records.filter { $0.timestamp >= weekStart }
-        let monthRecords = records.filter { $0.timestamp >= monthStart }
-
-        return UsageSummary(
-            byDay: byDay,
-            weekTotal: total(records: weekRecords, date: "week"),
-            monthTotal: total(records: monthRecords, date: "month"),
-            allTimeTotal: total(records: records, date: "all"), familyDays: families.days
-        )
-    }
-
-    private func total(records: [UsageRecord], date: String) -> DailyUsage {
-        DailyUsage(
-            date: date,
-            tokens: records.reduce(0) { $0 + $1.tokens.total },
-            costCNY: records.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: records.count,
-            unpriced: records.contains { $0.unpriced == true } ? true : nil
-        )
     }
 }

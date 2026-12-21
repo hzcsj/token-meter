@@ -8,6 +8,7 @@ struct Pricing: Codable {
     let codexFallbackModel: String
     var priceHistory: [HistoricalPrices]? = nil
     var timeSchedules: [String: TimeSchedule]? = nil
+    var qoderModels: [String: String]? = nil
 
     /// Event-time pricing, independent of the user's local timezone.
     struct TimeSchedule: Codable {
@@ -202,6 +203,7 @@ struct Pricing: Codable {
         case codexFallbackModel = "codex_fallback_model"
         case priceHistory = "price_history"
         case timeSchedules = "time_schedules"
+        case qoderModels = "qoder_models"
     }
 }
 

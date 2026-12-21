@@ -23,6 +23,7 @@ struct UsageFamilyRollup {
         switch source {
         case .claude: return "Claude Code"
         case .opencode: return "OpenCode"
+        case .qoder: return "Qoder"
         case .codex: return "Codex"
         case .antigravity: return first == "gpt" ? "GPT" : "其他模型"
         }

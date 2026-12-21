@@ -58,6 +58,10 @@ final class IncrementalCache<T: Codable> {
         cache[url.path]?.data
     }
 
+    var valuesInPathOrder: [T] {
+        cache.keys.sorted().compactMap { cache[$0]?.data }
+    }
+
     func set(_ url: URL, signature: FileSignature, data: T) {
         cache[url.path] = CacheEntry(signature: signature, data: data)
         dirty = true

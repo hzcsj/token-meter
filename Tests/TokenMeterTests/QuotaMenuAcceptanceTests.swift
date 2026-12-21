@@ -60,6 +60,21 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
         XCTAssertEqual(rows.map(\.countdown), ["—"])
     }
 
+    func testQoderBreakdownAppearsOnceAlongsideExistingUsage() throws {
+        let menu = MenuBuilder().build(claudeUsage: nil, codexUsage: data(nil, 2), openCodeUsage: nil,
+                                       qoderUsage: data("Qoder", 3), codexQuota: nil, now: now)
+        let rows = menu.items.compactMap { $0.view as? MenuUsageRowView }
+        XCTAssertEqual(rows.count, 4)
+        for row in rows {
+            let fields = row.subviews.compactMap { $0 as? MenuTooltipTextField }
+            XCTAssertEqual(fields.count, 3)
+            for field in fields {
+                XCTAssertEqual(field.tooltipRows.map(\.name), ["Codex", "Qoder", "合计"])
+            }
+            XCTAssertEqual(fields.first { $0.stringValue == "5次" }?.tooltipRows.map(\.value), ["2次", "3次", "5次"])
+        }
+    }
+
     func testModelFamiliesCombineAcrossClientsWithoutDoubleCounting() throws {
         let ag = data("Gemini", 5), claude = data("Claude", 3), moreClaude = data("Claude", 1)
         var combined = ag

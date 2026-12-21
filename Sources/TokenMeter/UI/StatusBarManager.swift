@@ -130,7 +130,8 @@ final class StatusBarManager: NSObject, NSMenuDelegate {
             snapshot?.claude,
             snapshot?.codex,
             snapshot?.openCode,
-            snapshot?.antigravity
+            snapshot?.antigravity,
+            snapshot?.qoder
         ])
 
         let image: NSImage
@@ -152,6 +153,7 @@ final class StatusBarManager: NSObject, NSMenuDelegate {
             codexUsage: snapshot?.codex,
             openCodeUsage: snapshot?.openCode,
             antigravityUsage: snapshot?.antigravity,
+            qoderUsage: snapshot?.qoder,
             codexQuota: displayedCodexQuota(live: liveCodexQuota, local: snapshot?.codexQuota),
             antigravityQuota: antigravityQuota,
             isUsageLoading: localUsageService.isLoading,

@@ -61,6 +61,27 @@ final class PricingEngine {
         return calculateCNY(usage: usage, price: price, at: timestamp)
     }
 
+    /// Only named Qoder models can resolve. A new version stays in its own family.
+    func qoderModel(_ selection: String) -> String? {
+        let key = selection.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let aliases = pricing.qoderModels else { return nil }
+        if let model = aliases[key] { return model }
+        if let model = pricing.resolveKnownModelKey(key) { return model }
+
+        let prefix = String(key.prefix(while: { $0.isLetter }))
+        let family: String
+        switch prefix {
+        case "qwen": family = key.contains("flash") ? "qfmodel" : "qmodel"
+        case "glm": family = key.contains("flash") ? "gfmodel" : "gmodel"
+        case "deepseek": family = key.contains("flash") ? "dfmodel" : "dmodel"
+        case "minimax": family = "mmodel"
+        case "kimi": family = "kmodel"
+        case "step": family = "jmodel"
+        default: family = prefix
+        }
+        return aliases[family + "_latest"] ?? aliases[family]
+    }
+
     private func isZeroCostModel(_ model: String) -> Bool {
         model.isEmpty ||
             model == "<synthetic>" ||

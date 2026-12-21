@@ -5,6 +5,7 @@ struct LocalUsageSnapshot: Codable, Equatable {
     let codex: UsageSummary?
     let openCode: UsageSummary?
     let antigravity: UsageSummary?
+    let qoder: UsageSummary?
     let codexQuota: CodexQuota?
 
     init(
@@ -12,12 +13,14 @@ struct LocalUsageSnapshot: Codable, Equatable {
         codex: UsageSummary?,
         openCode: UsageSummary?,
         antigravity: UsageSummary? = nil,
+        qoder: UsageSummary? = nil,
         codexQuota: CodexQuota?
     ) {
         self.claude = claude
         self.codex = codex
         self.openCode = openCode
         self.antigravity = antigravity
+        self.qoder = qoder
         self.codexQuota = codexQuota
     }
 }
@@ -51,6 +54,7 @@ private actor LocalUsageScanner {
     private lazy var codex = CodexUsageScanner()
     private lazy var openCode = OpenCodeUsageScanner()
     private lazy var antigravity = AntigravityUsageScanner()
+    private lazy var qoder = QoderUsageScanner()
 
     func scan() -> LocalUsageSnapshot {
         // Worker actors do not have the main run loop's frequent autorelease drain.
@@ -63,6 +67,7 @@ private actor LocalUsageScanner {
                 codex: codexUsage,
                 openCode: openCode.scan(),
                 antigravity: antigravity.scan(),
+                qoder: qoder.scan(),
                 codexQuota: quota
             )
         }
@@ -100,6 +105,7 @@ final class LocalUsageService {
             codex: updated.codex ?? snapshot?.codex,
             openCode: updated.openCode,
             antigravity: updated.antigravity,
+            qoder: updated.qoder,
             codexQuota: updated.codexQuota ?? snapshot?.codexQuota
         )
         snapshot = retained

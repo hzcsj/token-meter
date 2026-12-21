@@ -69,11 +69,11 @@ To create a release bundle without installing anything or changing `launchctl` s
 bash scripts/package.sh --arch universal --output-dir dist
 ```
 
-This produces `dist/TokenMeter.app` and `dist/TokenMeter-v0.2.22-macos-universal.zip` without writing to `/Applications`.
+This produces `dist/TokenMeter.app` and `dist/TokenMeter-v3.0.0-macos-universal.zip` without writing to `/Applications`.
 
 ## Signing, notarization, and Gatekeeper
 
-The v0.1.0 public artifacts are **not signed with an Apple Developer ID and are not notarized by Apple**. Gatekeeper may therefore block the first launch of a downloaded build.
+The packager applies an ad hoc signature to the complete app bundle and verifies it after copying. These builds have no Apple Developer ID signature or Apple notarization. Gatekeeper may block the first launch of a downloaded build.
 
 Do not disable Gatekeeper globally. In Finder, Control-click `TokenMeter.app`, choose **Open**, then confirm **Open**. If macOS still blocks the app, review it under System Settings → Privacy & Security.
 
@@ -83,7 +83,7 @@ TokenMeter scans supported logs and databases locally and read-only:
 
 - Claude Code, Codex and Qoder JSONL logs are opened for local parsing only.
 - Antigravity reads the canonical `brain/<conversation>/.system_generated/logs/transcript.jsonl` in `~/.gemini/antigravity/` and `~/.gemini/antigravity-cli/`. Exported copies, prompts and thinking text are not used to compute usage. Quotas come from `agy usage --json` with its existing sign-in, never inferred from token volume.
-- Codex and OpenCode SQLite databases are opened in read-only mode; TokenMeter does not checkpoint or mutate their WAL files.
+- Codex, OpenCode and the optional AI Panel usage index are opened in read-only mode. TokenMeter leaves their SQLite databases and WAL files unchanged.
 - Token usage, prompts, logs, and derived cost data are not uploaded by TokenMeter.
 - The incremental usage cache remains local under `~/Library/Caches/token-meter/`.
 - Quota refresh delegates to the installed official Codex app-server using its existing authentication. TokenMeter never reads credential files, starts a login flow, or stores account identifiers. The official client contacts its account service; only quota values are cached locally.
@@ -103,7 +103,9 @@ Every five minutes TokenMeter:
 
 Set `OPENCODE_DB_PATH` to override the default OpenCode database location. Missing, corrupt, or incompatible rows are skipped without preventing the other sources from loading.
 
-Qoder totals require the installed app to have read access to the session files. If access fails, TokenMeter keeps previously cached records and retries on refresh. No Qoder row appears before the first successful import.
+If the app can list Qoder sessions but macOS denies reading a main log, TokenMeter can use the matching Qoder counters in AI Panel's local `~/.r2c/logs/session-capture.db`. It reads only request accounting fields in `session_model_usage`. A readable log with no usage stays empty. Routing tiers are always excluded.
+
+The first import for a blocked session is limited to the requests still in the index. TokenMeter caches the counters with hashed identifiers while that session exists, so index rotation and restarts do not subtract prior usage. Readable JSONL takes precedence when access returns. [Pricing audit for 3.0.0](docs/pricing-2026-12-21-v3.md).
 
 On startup, the last complete local-usage summary is restored immediately while scans refresh in the background. Summary snapshots are keyed by the bundled pricing catalog, so an old-price summary is never reused after a pricing change. First launches and missing/corrupt snapshots show a loading row rather than hiding usage or displaying a false zero; completed empty scans show an empty state. Incremental caches and summary snapshots are saved atomically. Open menus keep their current rows until closed to preserve menu tracking and settings interactions.
 

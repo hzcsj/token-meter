@@ -44,6 +44,7 @@ if [[ -d "$DESTINATION_APP" ]]; then
     rm -rf "$DESTINATION_APP"
 fi
 ditto "$SOURCE_APP" "$DESTINATION_APP"
+codesign --verify --strict "$DESTINATION_APP"
 echo "Installed to $DESTINATION_APP"
 echo
 

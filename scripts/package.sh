@@ -160,12 +160,18 @@ else
     }
 fi
 
+# Seal the complete bundle after the plist, resources and executable are final.
+# Swift's linker signature alone covers only the executable.
+codesign --force --sign - --identifier "$APP_BUNDLE_ID" "$TEMP_APP"
+codesign --verify --strict "$TEMP_APP"
+
 APP_PATH="$OUTPUT_DIR/$APP_NAME.app"
 ARCHIVE_NAME="$APP_NAME-v$APP_VERSION-macos-$ASSET_ARCH.zip"
 ARCHIVE_PATH="$OUTPUT_DIR/$ARCHIVE_NAME"
 
 rm -rf "$APP_PATH"
 ditto "$TEMP_APP" "$APP_PATH"
+codesign --verify --strict "$APP_PATH"
 rm -f "$ARCHIVE_PATH"
 (
     cd "$OUTPUT_DIR"

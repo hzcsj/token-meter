@@ -1,38 +1,56 @@
 import Foundation
 import os
 
-struct QoderUsageScanner {
+final class QoderUsageScanner {
     private static let logger = Logger(subsystem: "io.github.hzcsj.tokenmeter", category: "Qoder")
     private let projectsDir: URL
     private let cache: IncrementalCache<[UsageRecord]>
+    private let index: QoderUsageIndex
+    private var deniedPaths = Set<String>()
+    private var retryAt: Date = .distantPast
 
     init(projectsDir: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".qoder/projects", isDirectory: true), cacheDirectory: URL? = nil) {
+        .appendingPathComponent(".qoder/projects", isDirectory: true), cacheDirectory: URL? = nil,
+         index: QoderUsageIndex? = nil) {
         self.projectsDir = projectsDir
+        self.index = index ?? QoderUsageIndex(cacheDirectory: cacheDirectory)
         cache = IncrementalCache(name: "qoder_usage_v1_\(PricingEngine.shared.cacheKey)", directory: cacheDirectory)
     }
 
     func scan(now: Date = Date()) -> UsageSummary? {
-        UsageSummary.aggregate(scanRecords(), now: now)
+        UsageSummary.aggregate(scanRecords(now: now), now: now)
     }
 
-    func scanRecords() -> [UsageRecord] {
+    func scanRecords(now: Date = Date()) -> [UsageRecord] {
         let files = try? sessionFiles()
-        var failed = false
-        if let files {
-            for file in files where cache.needsRescan(file) {
-                guard let signature = FileSignature(url: file),
-                      let parsed = try? autoreleasepool(invoking: { try parse(file) }) else {
-                    failed = true
-                    continue
-                }
-                cache.set(file, signature: signature, data: parsed)
-            }
-            cache.cleanup(validPaths: Set(files.map(\.path)))
-            cache.save()
+        var failed = files == nil
+        var unavailable = Set<String>()
+        if now >= retryAt {
+            deniedPaths.removeAll()
+            retryAt = now.addingTimeInterval(15 * 60)
         }
-        if files == nil || failed {
-            Self.logger.error("Qoder logs could not be fully read. Keeping previously cached usage where available.")
+        if let files {
+            let paths = Set(files.map(\.path))
+            deniedPaths.formIntersection(paths)
+            for file in files where cache.needsRescan(file) {
+                if !deniedPaths.contains(file.path) {
+                    do {
+                        guard let signature = FileSignature(url: file) else { failed = true; continue }
+                        let parsed = try autoreleasepool { try parse(file) }
+                        cache.set(file, signature: signature, data: parsed)
+                        continue
+                    } catch {
+                        guard Self.accessDenied(error as NSError) else { failed = true; continue }
+                        // Don't repeatedly open denied files on every menu refresh.
+                        deniedPaths.insert(file.path)
+                    }
+                }
+                if file.deletingLastPathComponent().lastPathComponent != "subagents" {
+                    unavailable.insert(file.deletingPathExtension().lastPathComponent)
+                }
+            }
+            cache.cleanup(validPaths: paths)
+            cache.save()
         }
 
         // A failed listing must not delete history. A failed read leaves its file's old signature for retry.
@@ -43,7 +61,19 @@ struct QoderUsageScanner {
                 records.append(record)
             }
         }
+        records += index.records(unavailable: failed ? nil : unavailable, excluding: seen)
+        if failed || (!unavailable.isEmpty && records.isEmpty) {
+            Self.logger.error("Qoder usage is incomplete. Retaining available cached counters.")
+        }
         return records
+    }
+
+    private static func accessDenied(_ error: NSError) -> Bool {
+        if error.domain == NSCocoaErrorDomain,
+           [NSFileReadNoPermissionError, NSFileWriteNoPermissionError].contains(error.code) { return true }
+        if error.domain == NSPOSIXErrorDomain, [Int(EPERM), Int(EACCES)].contains(error.code) { return true }
+        guard let cause = error.userInfo[NSUnderlyingErrorKey] as? NSError else { return false }
+        return accessDenied(cause)
     }
 
     // Only main sessions and their direct subagents. Exported transcripts can repeat usage.

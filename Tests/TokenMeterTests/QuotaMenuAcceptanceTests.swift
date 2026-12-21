@@ -99,9 +99,31 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
     // Optional visual acceptance artifact assembled from the production row and tooltip views.
     func testRenderAcceptanceFixtureWhenRequested() throws {
         guard let path = ProcessInfo.processInfo.environment["TOKENMETER_ACCEPTANCE_PNG"] else { return }
-        let menu = MenuBuilder().build(claudeUsage: data("Claude", 3), codexUsage: data(nil, 2), openCodeUsage: nil,
+        let liveQoder = ProcessInfo.processInfo.environment["TOKENMETER_ACCEPTANCE_LOCAL_QODER"] == "1"
+        let menu: NSMenu
+        if liveQoder {
+            let snapshot = try XCTUnwrap(UsageSnapshotStore().load())
+            let summary = try XCTUnwrap(snapshot.qoder)
+            menu = MenuBuilder().build(claudeUsage: snapshot.claude, codexUsage: snapshot.codex,
+                                       openCodeUsage: snapshot.openCode, antigravityUsage: snapshot.antigravity,
+                                       qoderUsage: summary, codexQuota: nil)
+            let usage = menu.items.compactMap { $0.view as? MenuUsageRowView }
+            let daily = try XCTUnwrap(usage.first)
+            let history = try XCTUnwrap(usage.last)
+            for (row, expected) in [(daily, try XCTUnwrap(summary.today)), (history, summary.allTimeTotal)] {
+                let fields = row.subviews.compactMap { $0 as? MenuTooltipTextField }
+                XCTAssertEqual(fields.count, 3)
+                for field in fields {
+                    let parts = field.tooltipRows.filter { $0.name == "Qoder" }
+                    XCTAssertEqual(parts.count, 1)
+                    if field.identifier?.rawValue == "usage.cost" { XCTAssertEqual(parts.first?.value, expected.displayCost) }
+                }
+            }
+        } else {
+            menu = MenuBuilder().build(claudeUsage: data("Claude", 3), codexUsage: data(nil, 2), openCodeUsage: nil,
                                        antigravityUsage: data("Gemini", 5), codexQuota: codex,
                                        antigravityQuota: google, now: now)
+        }
         let rows: [NSView] = menu.items.compactMap { item in
             let view = item.view
             item.view = nil // Release the menu's positioning constraints before mounting the fixture.
@@ -125,12 +147,17 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
             row.translatesAutoresizingMaskIntoConstraints = true
             row.autoresizingMask = []
             row.setFrameOrigin(.init(x: 8, y: y))
-            if field == nil { field = row.subviews.compactMap { $0 as? MenuTooltipTextField }.first }
+            if field == nil {
+                field = row.subviews.compactMap { $0 as? MenuTooltipTextField }.first {
+                    !liveQoder || $0.identifier?.rawValue == "usage.cost"
+                }
+            }
         }
         let anchor = try XCTUnwrap(field)
         let tooltip = MenuSourceTooltipView(rows: anchor.tooltipRows)
         let anchorFrame = anchor.convert(anchor.bounds, to: canvas)
-        tooltip.setFrameOrigin(.init(x: anchorFrame.minX, y: max(4, anchorFrame.minY - tooltip.frame.height - 2)))
+        tooltip.setFrameOrigin(.init(x: min(anchorFrame.minX, width - tooltip.frame.width - 10),
+                                     y: max(4, anchorFrame.minY - tooltip.frame.height - 2)))
         canvas.addSubview(tooltip)
         canvas.layoutSubtreeIfNeeded(); canvas.displayIfNeeded()
         let bitmap = try XCTUnwrap(canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds))

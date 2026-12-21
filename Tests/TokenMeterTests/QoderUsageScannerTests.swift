@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import XCTest
 @testable import TokenMeter
 
@@ -6,7 +7,9 @@ final class QoderUsageScannerTests: XCTestCase {
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var projects: URL { root.appendingPathComponent("projects") }
     private var cache: URL { root.appendingPathComponent("cache") }
-    private var scanner: QoderUsageScanner { QoderUsageScanner(projectsDir: projects, cacheDirectory: cache) }
+    private var scanner: QoderUsageScanner {
+        QoderUsageScanner(projectsDir: projects, cacheDirectory: cache, index: .init(cacheDirectory: cache, read: { _ in [] }))
+    }
     private let now = ISO8601DateFormatter().date(from: "2026-12-22T00:00:00Z")!
 
     override func tearDownWithError() throws {
@@ -100,6 +103,73 @@ final class QoderUsageScannerTests: XCTestCase {
         XCTAssertEqual(scanner.scan(now: now), previous)
         try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         XCTAssertEqual(scanner.scan(now: now)?.allTimeTotal.messageCount, 2)
+    }
+
+    func testIndexUsesOnlyMatchingNamedQoderRequestsWithConsistentSplitTotals() throws {
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(":memory:", &db, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        // A read-only CTE feeds the exact production query without creating a database fixture.
+        let sql = """
+            WITH session_model_usage(client_type, session_id, request_id, gmt_create, model_id, model,
+                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens) AS (VALUES
+              ('Qoder','s','ok','2026-12-21T16:00:00.123Z','jmodel','jmodel',25,20,70,5,120),
+              ('Qoder','s','fallback','2026-12-21T16:00:00Z',NULL,'qfmodel',10,1,NULL,NULL,11),
+              ('Qoder','s','route','2026-12-21T16:00:00Z','jmodel','auto',25,20,70,5,120),
+              ('Qoder','s','route2','2026-12-21T16:00:00Z','fast','jmodel',25,20,70,5,120),
+              ('Qoder','s','invalid','2026-12-21T16:00:00Z','jmodel','jmodel',25,20,70,5,110),
+              ('Qoder','s','negative','2026-12-21T16:00:00Z','jmodel','jmodel',25,20,70,-5,110),
+              ('Qoder','s','bad-time','?','jmodel','jmodel',25,20,70,5,120),
+              ('Qoder','other','unrelated','2026-12-21T16:00:00Z','jmodel','jmodel',25,20,70,5,120),
+              ('Codex','s','foreign','2026-12-21T16:00:00Z','jmodel','jmodel',25,20,70,5,120)
+            )
+            \(QoderUsageIndex.query)
+            """
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &stmt, nil), SQLITE_OK)
+        XCTAssertNotEqual(sqlite3_stmt_readonly(stmt), 0)
+        let rows = QoderUsageIndex.decode(from: stmt, sessions: ["s"])
+        XCTAssertEqual(rows.map(\.selection).sorted(), ["jmodel", "qfmodel"])
+        let first = try XCTUnwrap(rows.first { $0.selection == "jmodel" })
+        XCTAssertEqual(first.tokens, .init(input: 25, output: 20, cacheWrite5m: 5, cacheWrite1h: 0, cacheRead: 70))
+        XCTAssertEqual(first.tokens.total, 120)
+    }
+
+    func testIndexDeduplicatesAcrossRefreshRestartAndRestoredPermissions() throws {
+        func indexed(_ request: String) -> QoderUsageIndex.Row {
+            .init(sessionHash: QoderUsageIndex.fingerprint("blocked"),
+                  requestHash: QoderUsageIndex.fingerprint("request:" + request), timestamp: now,
+                  selection: "jmodel", tokens: .init(input: 25, output: 20, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 75))
+        }
+        let file = try write("p/blocked.jsonl", [reply("recovered", "gmodel")])
+        try write("p/visible.jsonl", [reply("shared", "qfmodel")])
+        try write("p/empty.jsonl", ["{}"])
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+        try XCTSkipIf(manager.isReadableFile(atPath: file.path), "Test runner can read mode 000 files")
+        var source = [indexed("shared"), indexed("one"), indexed("one")]
+        func reader() -> QoderUsageScanner {
+            let index = QoderUsageIndex(cacheDirectory: cache) { sessions in
+                XCTAssertEqual(sessions, ["blocked"])
+                return source
+            }
+            return QoderUsageScanner(projectsDir: projects, cacheDirectory: cache, index: index)
+        }
+        let initial = reader()
+        XCTAssertEqual(initial.scan(now: now)?.allTimeTotal.tokens, 240)
+        XCTAssertEqual(initial.scan(now: now)?.allTimeTotal.messageCount, 2)
+        source = [indexed("two")] // Older rows aged out of the index.
+        let restarted = reader()
+        let total = try XCTUnwrap(restarted.scan(now: now)?.allTimeTotal)
+        XCTAssertEqual(total.tokens, 360)
+        source = []
+        XCTAssertEqual(reader().scan(now: now)?.allTimeTotal, total)
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        let restored = restarted.scanRecords(now: now.addingTimeInterval(901))
+        XCTAssertEqual(restored.map(\.model).sorted(), ["glm-5.3", "qwen3.8-flash"])
+        XCTAssertEqual(reader().scan(now: now)?.allTimeTotal.tokens, 240)
     }
 
     func testMissingUsageAndMalformedRowsDoNotShadowLaterRequests() throws {

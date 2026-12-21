@@ -177,6 +177,34 @@ final class AntigravityUsageScannerTests: XCTestCase {
         XCTAssertEqual(second.tokens.total, 1_250)
     }
 
+    func testHeliumUsesStandardRatesAcrossThinkingLevels() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let brain = root.appendingPathComponent("brain")
+        let models = ["gemini-helium", "gemini-helium-minimal", "gemini-helium-low",
+                      "gemini-helium-medium", "gemini-helium-high", "gemini-helium-xhigh",
+                      "Gemini Helium (XHigh)"]
+        let lines = models.enumerated().map { index, model in
+            plannerLine(stepIndex: index, createdAt: "2026-12-18T18:00:00Z", model: model,
+                        inputTokens: 100_000, cacheReadTokens: 200_000, outputTokens: 10_000)
+        }
+        _ = try writeCanonicalTranscript(in: brain, conversationId: "helium",
+                                         content: lines.joined(separator: "\n") + "\n")
+        let scanner = AntigravityUsageScanner(brainDir: brain, cacheDirectory: root)
+        let records = scanner.scanRecords()
+        XCTAssertEqual(records.count, models.count)
+        for record in records {
+            XCTAssertNil(record.unpriced, record.model)
+            // ($1.50 × 0.1 + $0.075 × 0.2 + $7.50 × 0.01) × 7 CNY/USD
+            XCTAssertEqual(record.costCNY, 1.68, accuracy: 0.000001, record.model)
+        }
+        let usage = try XCTUnwrap(scanner.scan())
+        XCTAssertEqual(usage.allTimeTotal.displayCost, "¥11.76")
+        XCTAssertEqual(usage.familyDays?["Gemini"]?.first?.messageCount, models.count)
+        XCTAssertNil(PricingEngine.shared.calculateKnownCNY(usage: try XCTUnwrap(records.first).tokens,
+                                                            model: "gemini-helium-lite-low"))
+    }
+
     func testKnownModelReasoningSuffixesPriceAccuratelyAndUnknownModelsSkipPricing() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

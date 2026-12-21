@@ -8,7 +8,7 @@
     "qwen_pricing_source": "https://help.aliyun.com/zh/model-studio/model-pricing",
     "glm_pricing_source": "https://docs.bigmodel.cn/cn/guide/start/pricing",
     "deepseek_pricing_source": "https://api-docs.deepseek.com/quick_start/pricing",
-    "last_updated": "2026-12-14",
+    "last_updated": "2026-12-21",
     "note": "Official on-demand API rates, including the GPT-5.6 Sol promotion through November 30 and the verified standard rate thereafter. Sonnet 5 remains $2/$10. Batch/Flex, regional uplifts, and time-based cache storage are excluded. USD uses configured 7.0 CNY conversion. Fast/priority use API rates from 2026-07-30; earlier estimates are preserved in price_history.",
     "openai_changelog_source": "https://developers.openai.com/api/docs/changelog",
     "openai_fast_source": "https://developers.openai.com/api/docs/guides/fast-mode",
@@ -17,15 +17,15 @@
     "gpt_61_terra_source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra",
     "claude_changelog_source": "https://platform.claude.com/docs/en/release-notes/overview",
     "qwen_cache_source": "https://bailian.console.aliyun.com/",
-    "pricing_audit": "docs/pricing-2026-12-14.md",
+    "pricing_audit": "docs/pricing-2026-12-21.md",
     "qwen_cache_last_verified": "2026-09-29",
     "provider_last_verified": {
-      "openai": "2026-12-14",
-      "anthropic": "2026-12-07",
-      "google": "2026-12-07",
-      "qwen": "2026-12-14",
-      "glm": "2026-12-14",
-      "deepseek": "2026-12-07"
+      "openai": "2026-12-21",
+      "anthropic": "2026-12-21",
+      "google": "2026-12-21",
+      "qwen": "2026-12-21",
+      "glm": "2026-12-21",
+      "deepseek": "2026-12-21"
     },
     "history_note": "price_history preserves prior catalog rates for records strictly before each effective_until (exclusive). Official changelog dates: Terra/Luna and Fast on 2026-07-30; Sol on 2026-08-21; Astra Ultrafast on 2026-09-29; Sonnet 5.5 cache-read reduction on 2026-10-07; GPT-6.1 Sol Ultrafast and Gemini 3.5 Flash routing to 3.6 on 2026-10-08. Sources give dates, not exact instants; boundaries use 00:00 UTC. No verified history is available before the previous catalog; its rates remain the baseline. New model IDs use their own prices even for historical records, correcting former fallback estimates. GPT-6.2 Ultrafast changes at 2027-03-01T08:00:00Z (Pacific midnight). Qwen3.7 Plus uses the 2026-11-18 catalog-adoption boundary; no official promotion start date is inferred.",
     "gpt_62_astra_source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
@@ -142,6 +142,13 @@
       "cache_write_5m": 10,
       "cache_write_1h": 16,
       "cache_read": 0.2
+    },
+    "gemini-helium": {
+      "input": 1.5,
+      "output": 7.5,
+      "cache_write_5m": 1.5,
+      "cache_write_1h": 1.5,
+      "cache_read": 0.075
     },
     "gemini-4-neon": {
       "input": 3,

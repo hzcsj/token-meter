@@ -35,7 +35,7 @@ final class OpenCodeUsageScannerTests: XCTestCase {
             data: messageData(model: "qwen3.7-max", input: 999)
         )
 
-        let records = OpenCodeUsageScanner(databaseURL: fixture.url).scanRecords()
+        let records = try OpenCodeUsageScanner(databaseURL: fixture.url).scanRecords()
         let record = try XCTUnwrap(records.first)
 
         XCTAssertEqual(records.count, 1)
@@ -69,7 +69,7 @@ final class OpenCodeUsageScannerTests: XCTestCase {
         }
 
         let scanner = OpenCodeUsageScanner(databaseURL: fixture.url)
-        let records = scanner.scanRecords()
+        let records = try scanner.scanRecords()
         let summary = try XCTUnwrap(scanner.scan())
 
         XCTAssertEqual(records.count, models.count)
@@ -133,15 +133,15 @@ final class OpenCodeUsageScannerTests: XCTestCase {
         XCTAssertEqual(summary.allTimeTotal.messageCount, 2)
     }
 
-    func testMissingDatabaseAndSchemaMismatchReturnNil() throws {
+    func testMissingDatabaseCanBeArchivedButSchemaMismatchCannot() throws {
         let missingURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
             .appendingPathComponent("missing.db")
-        XCTAssertNil(OpenCodeUsageScanner(databaseURL: missingURL).scan())
+        XCTAssertNil(try OpenCodeUsageScanner(databaseURL: missingURL).scan())
 
         let fixture = try makeDatabase(schema: "CREATE TABLE other (id TEXT)")
         defer { fixture.close() }
-        XCTAssertNil(OpenCodeUsageScanner(databaseURL: fixture.url).scan())
+        XCTAssertThrowsError(try OpenCodeUsageScanner(databaseURL: fixture.url).scan())
     }
 
     func testReadOnlyScannerSeesUncheckpointedWALMessage() throws {
@@ -183,7 +183,7 @@ final class OpenCodeUsageScannerTests: XCTestCase {
         XCTAssertEqual(merged.allTimeTotal.messageCount, 10)
     }
 
-    func testLocalUsageRowsRequireMultipleSourcesAndHideZeroSourceRows() throws {
+    func testHistoricalFamiliesKeepFreeCostsAndHideInactiveRows() throws {
         let today = DateFormatter.yyyyMMdd.string(from: Date())
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
@@ -194,7 +194,8 @@ final class OpenCodeUsageScannerTests: XCTestCase {
             daily(today, tokens: 100, cost: 1, messages: 1),
             daily(oldDate, tokens: 50, cost: 2, messages: 2)
         ])
-        let openCode = summary(days: [daily(today, tokens: 300, cost: 0, messages: 3)])
+        var openCode = summary(days: [daily(today, tokens: 300, cost: 0, messages: 3)])
+        openCode.familyDays = ["Qwen": openCode.byDay]
 
         let menu = MenuBuilder().build(
             claudeUsage: claude,
@@ -216,41 +217,40 @@ final class OpenCodeUsageScannerTests: XCTestCase {
 
         let singleSourceRow = rows[1]
         for identifier in ["usage.tokens", "usage.count", "usage.cost"] {
-            XCTAssertFalse(field(identifier, in: singleSourceRow) is MenuTooltipTextField)
-            XCTAssertNil(tooltipRows(identifier, in: singleSourceRow))
+            XCTAssertEqual(tooltipRows(identifier, in: singleSourceRow)?.map(\.name), ["Other", "合计"])
         }
 
         let row = try XCTUnwrap(rows.first)
         XCTAssertEqual(tooltipRows("usage.tokens", in: row), [
-            MenuTooltipRow(name: "Claude Code", value: "100 Tok"),
-            MenuTooltipRow(name: "OpenCode", value: "300 Tok"),
+            MenuTooltipRow(name: "Qwen", value: "300 Tok"),
+            MenuTooltipRow(name: "Other", value: "100 Tok"),
             MenuTooltipRow(name: "合计", value: "400 Tok")
         ])
         XCTAssertEqual(tooltipRows("usage.count", in: row), [
-            MenuTooltipRow(name: "Claude Code", value: "1次"),
-            MenuTooltipRow(name: "OpenCode", value: "3次"),
+            MenuTooltipRow(name: "Qwen", value: "3次"),
+            MenuTooltipRow(name: "Other", value: "1次"),
             MenuTooltipRow(name: "合计", value: "4次")
         ])
         XCTAssertEqual(tooltipRows("usage.cost", in: row), [
-            MenuTooltipRow(name: "Claude Code", value: "¥1.00"),
-            MenuTooltipRow(name: "OpenCode", value: "Free"),
+            MenuTooltipRow(name: "Qwen", value: "Free"),
+            MenuTooltipRow(name: "Other", value: "¥1.00"),
             MenuTooltipRow(name: "合计", value: "¥1.00")
         ])
 
         let allTimeRow = try XCTUnwrap(rows.last)
         XCTAssertEqual(tooltipRows("usage.tokens", in: allTimeRow), [
-            MenuTooltipRow(name: "Claude Code", value: "150 Tok"),
-            MenuTooltipRow(name: "OpenCode", value: "300 Tok"),
+            MenuTooltipRow(name: "Qwen", value: "300 Tok"),
+            MenuTooltipRow(name: "Other", value: "150 Tok"),
             MenuTooltipRow(name: "合计", value: "450 Tok")
         ])
         XCTAssertEqual(tooltipRows("usage.count", in: allTimeRow), [
-            MenuTooltipRow(name: "Claude Code", value: "3次"),
-            MenuTooltipRow(name: "OpenCode", value: "3次"),
+            MenuTooltipRow(name: "Qwen", value: "3次"),
+            MenuTooltipRow(name: "Other", value: "3次"),
             MenuTooltipRow(name: "合计", value: "6次")
         ])
         XCTAssertEqual(tooltipRows("usage.cost", in: allTimeRow), [
-            MenuTooltipRow(name: "Claude Code", value: "¥3.00"),
-            MenuTooltipRow(name: "OpenCode", value: "Free"),
+            MenuTooltipRow(name: "Qwen", value: "Free"),
+            MenuTooltipRow(name: "Other", value: "¥3.00"),
             MenuTooltipRow(name: "合计", value: "¥3.00")
         ])
     }

@@ -18,12 +18,14 @@ struct OpenCodeUsageScanner {
         }
     }
 
-    func scan() -> UsageSummary? {
-        aggregate(scanRecords())
+    func scan() throws -> UsageSummary? {
+        try UsageSummary.aggregate(scanRecords(), now: Date())
     }
 
-    func scanRecords() -> [UsageRecord] {
-        guard FileManager.default.fileExists(atPath: databaseURL.path) else {
+    func scanRecords() throws -> [UsageRecord] {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: databaseURL.path)
+        } catch CocoaError.fileReadNoSuchFile {
             return []
         }
 
@@ -31,7 +33,7 @@ struct OpenCodeUsageScanner {
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI
         guard sqlite3_open_v2(readOnlyURI, &db, flags, nil) == SQLITE_OK else {
             if db != nil { sqlite3_close(db) }
-            return []
+            throw CocoaError(.fileReadUnknown)
         }
         defer { sqlite3_close(db) }
 
@@ -40,7 +42,7 @@ struct OpenCodeUsageScanner {
         let query = "SELECT id, time_created, data FROM message ORDER BY time_created ASC"
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else {
-            return []
+            throw CocoaError(.fileReadUnknown)
         }
         defer { sqlite3_finalize(statement) }
 
@@ -48,7 +50,10 @@ struct OpenCodeUsageScanner {
         var seenMessageIds = Set<String>()
         let decoder = JSONDecoder()
 
-        while sqlite3_step(statement) == SQLITE_ROW {
+        while true {
+            let result = sqlite3_step(statement)
+            if result == SQLITE_DONE { break }
+            guard result == SQLITE_ROW else { throw CocoaError(.fileReadUnknown) }
             guard sqlite3_column_type(statement, 0) != SQLITE_NULL,
                   sqlite3_column_type(statement, 1) != SQLITE_NULL,
                   sqlite3_column_type(statement, 2) != SQLITE_NULL,
@@ -109,56 +114,6 @@ struct OpenCodeUsageScanner {
         allowed.remove(charactersIn: "?#")
         let path = databaseURL.path.addingPercentEncoding(withAllowedCharacters: allowed) ?? databaseURL.path
         return "file:\(path)?mode=ro"
-    }
-
-    private func aggregate(_ records: [UsageRecord]) -> UsageSummary? {
-        guard !records.isEmpty else { return nil }
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-
-        var byDate: [String: DailyUsage] = [:]
-        var families = UsageFamilyRollup()
-        for record in records {
-            let date = formatter.string(from: record.timestamp)
-            families.add(record, day: date)
-            let existing = byDate[date]
-            byDate[date] = DailyUsage(
-                date: date,
-                tokens: (existing?.tokens ?? 0) + record.tokens.total,
-                costCNY: (existing?.costCNY ?? 0) + record.costCNY,
-                messageCount: (existing?.messageCount ?? 0) + 1
-            )
-        }
-
-        let byDay = byDate.values.sorted { $0.date > $1.date }
-
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-        let now = Date()
-        let today = calendar.startOfDay(for: now)
-        let weekStart = calendar.date(byAdding: .day, value: -6, to: today)!
-        let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: now))!
-
-        let weekRecords = records.filter { $0.timestamp >= weekStart }
-        let monthRecords = records.filter { $0.timestamp >= monthStart }
-
-        return UsageSummary(
-            byDay: byDay,
-            weekTotal: total(records: weekRecords, date: "week"),
-            monthTotal: total(records: monthRecords, date: "month"),
-            allTimeTotal: total(records: records, date: "all"), familyDays: families.days
-        )
-    }
-
-    private func total(records: [UsageRecord], date: String) -> DailyUsage {
-        DailyUsage(
-            date: date,
-            tokens: records.reduce(0) { $0 + $1.tokens.total },
-            costCNY: records.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: records.count
-        )
     }
 }
 

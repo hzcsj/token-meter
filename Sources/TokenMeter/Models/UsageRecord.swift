@@ -108,32 +108,38 @@ extension UsageSummary {
             )
         }
 
-        let byDay = byDate.values.sorted { $0.date > $1.date }
+        return fromDays(byDate.values.sorted { $0.date > $1.date }, familyDays: families.days, now: now)
+    }
 
+    static func mergeDays(_ rows: [DailyUsage], now: Date) -> UsageSummary {
+        let days = Dictionary(grouping: rows, by: \.date).map { date, rows in
+            total(rows, date: date)
+        }.sorted { $0.date > $1.date }
+        return fromDays(days, now: now)
+    }
+
+    // Recompute rolling periods even for frozen, previously priced history.
+    static func fromDays(_ days: [DailyUsage], familyDays: [String: [DailyUsage]]? = nil, now: Date) -> UsageSummary {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-        let today = calendar.startOfDay(for: now)
-        let weekStart = calendar.date(byAdding: .day, value: -6, to: today)!
-        let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: now))!
-
-        let weekRecords = records.filter { $0.timestamp >= weekStart }
-        let monthRecords = records.filter { $0.timestamp >= monthStart }
-
+        let today = DateFormatter.yyyyMMdd.string(from: now)
+        let start = DateFormatter.yyyyMMdd.string(from: calendar.date(byAdding: .day, value: -6, to: now)!)
         return UsageSummary(
-            byDay: byDay,
-            weekTotal: total(records: weekRecords, date: "week"),
-            monthTotal: total(records: monthRecords, date: "month"),
-            allTimeTotal: total(records: records, date: "all"), familyDays: families.days
+            byDay: days,
+            weekTotal: total(days.filter { $0.date >= start && $0.date <= today }, date: "week"),
+            monthTotal: total(days.filter { $0.date.hasPrefix(today.prefix(7)) }, date: "month"),
+            allTimeTotal: total(days, date: "all"),
+            familyDays: familyDays
         )
     }
 
-    private static func total(records: [UsageRecord], date: String) -> DailyUsage {
+    private static func total(_ days: [DailyUsage], date: String) -> DailyUsage {
         DailyUsage(
             date: date,
-            tokens: records.reduce(0) { $0 + $1.tokens.total },
-            costCNY: records.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: records.count,
-            unpriced: records.contains { $0.unpriced == true } ? true : nil
+            tokens: days.reduce(0) { $0 + $1.tokens },
+            costCNY: days.reduce(0.0) { $0 + $1.costCNY },
+            messageCount: days.reduce(0) { $0 + $1.messageCount },
+            unpriced: days.contains { $0.unpriced == true } ? true : nil
         )
     }
 }
@@ -225,4 +231,13 @@ struct CodexQuota: Codable, Equatable {
             return (currentRemainingPercent, countdown, currentTimePercent)
         }
     }
+}
+
+extension DateFormatter {
+    static let yyyyMMdd: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd"
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        return formatter
+    }()
 }

@@ -140,7 +140,7 @@ struct CodexUsageScanner {
         let logsOnlyRecords = scanLogsOnlyRecords(knownJSONLThreadIds: jsonlThreadIds, jsonlRecords: allRecords)
         allRecords.append(contentsOf: logsOnlyRecords)
 
-        let summary = aggregate(allRecords)
+        let summary = UsageSummary.aggregate(allRecords, now: Date())
 
         let codexQuota = resolveCodexQuota(
             trusted: latestTrustedQuota,
@@ -311,75 +311,6 @@ struct CodexUsageScanner {
             latestUntrustedQuota: latestUntrustedQuota,
             latestNonzeroPrimaryQuota: latestNonzeroPrimaryQuota,
             threadId: threadId
-        )
-    }
-
-    private func aggregate(_ records: [UsageRecord]) -> UsageSummary? {
-        guard !records.isEmpty else { return nil }
-
-        var byDate: [String: [UsageRecord]] = [:]
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-
-        for record in records {
-            let dateKey = formatter.string(from: record.timestamp)
-            byDate[dateKey, default: []].append(record)
-        }
-
-        var dailyUsages: [DailyUsage] = []
-        for (date, dayRecords) in byDate {
-            let tokens = dayRecords.reduce(0) { $0 + $1.tokens.total }
-            let cost = dayRecords.reduce(0.0) { $0 + $1.costCNY }
-            let count = dayRecords.count
-
-            dailyUsages.append(DailyUsage(
-                date: date,
-                tokens: tokens,
-                costCNY: cost,
-                messageCount: count
-            ))
-        }
-
-        dailyUsages.sort { $0.date > $1.date }
-
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-
-        let now = Date()
-        let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: now))!
-
-        let weekStart = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now))!
-        let weekStartKey = formatter.string(from: weekStart)
-        let weekDays = dailyUsages.filter { $0.date >= weekStartKey }
-        let weekTotal = DailyUsage(
-            date: "week",
-            tokens: weekDays.reduce(0) { $0 + $1.tokens },
-            costCNY: weekDays.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: weekDays.reduce(0) { $0 + $1.messageCount }
-        )
-
-        let monthRecords = records.filter { $0.timestamp >= monthStart }
-
-        let monthTotal = DailyUsage(
-            date: "month",
-            tokens: monthRecords.reduce(0) { $0 + $1.tokens.total },
-            costCNY: monthRecords.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: monthRecords.count
-        )
-
-        let allTimeTotal = DailyUsage(
-            date: "all",
-            tokens: records.reduce(0) { $0 + $1.tokens.total },
-            costCNY: records.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: records.count
-        )
-
-        return UsageSummary(
-            byDay: dailyUsages,
-            weekTotal: weekTotal,
-            monthTotal: monthTotal,
-            allTimeTotal: allTimeTotal
         )
     }
 

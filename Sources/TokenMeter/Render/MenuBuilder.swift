@@ -4,11 +4,11 @@ struct MenuBuilder {
     private let monoFont = NSFont(name: "Menlo", size: 12) ?? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private let smallFont = NSFont(name: "Menlo", size: 11) ?? NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
 
-    private struct SourceSummaries {
+    private struct FamilySummaries {
         let groups: [(name: String, summary: UsageSummary)]
 
         func breakdown(for row: DailyUsage) -> [(name: String, usage: DailyUsage)] {
-            groups.compactMap { name, summary in
+            let active: [(name: String, usage: DailyUsage)] = groups.compactMap { name, summary in
                 let usage: DailyUsage?
                 switch row.date {
                 case "week": usage = summary.weekTotal
@@ -18,6 +18,12 @@ struct MenuBuilder {
                 }
                 guard let usage, usage.messageCount > 0 else { return nil }
                 return (name, usage)
+            }
+            // All three fields share the period's token order. Ties keep the canonical family order.
+            return active.sorted { lhs, rhs in
+                if lhs.name == "Other" { return false }
+                if rhs.name == "Other" { return true }
+                return lhs.usage.tokens > rhs.usage.tokens
             }
         }
     }
@@ -39,10 +45,9 @@ struct MenuBuilder {
 
         addVerticalPadding(to: menu)
 
-        let mergedUsage = mergeUsage([claudeUsage, codexUsage, openCodeUsage, antigravityUsage, qoderUsage], now: now)
-        let sourceSummaries = tooltipSources([("Claude Code", claudeUsage), ("Codex", codexUsage),
-                                              ("OpenCode", openCodeUsage), ("Qoder", qoderUsage),
-                                              ("待分类", antigravityUsage)], now: now)
+        let sources = [claudeUsage, codexUsage, openCodeUsage, antigravityUsage, qoderUsage]
+        let mergedUsage = mergeUsage(sources, now: now)
+        let familySummaries = tooltipFamilies(sources, now: now)
         var columns = mergedUsage.map { calculateColumns(usage: $0) }
         let sections = MenuQuotaSection.sections(codex: codexQuota, google: antigravityQuota, now: now)
         let headerWidth = sections.map { textWidth($0.title, font: smallFont) + MenuLayout.safeMargin }.max() ?? 0
@@ -60,7 +65,7 @@ struct MenuBuilder {
         }
 
         if let usage = mergedUsage {
-            addLocalUsageSection(usage, sources: sourceSummaries, to: menu, columns: columns!)
+            addLocalUsageSection(usage, sources: familySummaries, to: menu, columns: columns!)
         } else {
             addTextRow("📈 本地用量统计", color: .secondary, font: smallFont, to: menu)
             addTextRow(isUsageLoading ? "正在读取本地用量…" : "暂无本地用量",
@@ -102,7 +107,7 @@ struct MenuBuilder {
 
     // MARK: - Local Usage Section
 
-    private func addLocalUsageSection(_ usage: UsageSummary, sources: SourceSummaries, to menu: NSMenu, columns: MenuUsageRowView.ColumnWidths) {
+    private func addLocalUsageSection(_ usage: UsageSummary, sources: FamilySummaries, to menu: NSMenu, columns: MenuUsageRowView.ColumnWidths) {
         let title = "📈 本地用量统计"
         addTextRow(title, color: .secondary, font: smallFont, to: menu)
 
@@ -117,7 +122,7 @@ struct MenuBuilder {
         addUsageRow(usage.allTimeTotal, sources: sources, label: "历史累计", font: monoFont, color: .primary, columns: columns, to: menu)
     }
 
-    private func addUsageRow(_ usage: DailyUsage, sources: SourceSummaries, label: String? = nil, font: NSFont, color: MenuColor, columns: MenuUsageRowView.ColumnWidths, to menu: NSMenu) {
+    private func addUsageRow(_ usage: DailyUsage, sources: FamilySummaries, label: String? = nil, font: NSFont, color: MenuColor, columns: MenuUsageRowView.ColumnWidths, to menu: NSMenu) {
         let labelText = label ?? usage.label
         let tokenText = humanizeTokens(usage.tokens)
         let countText = humanizeCount(usage.messageCount)
@@ -141,22 +146,22 @@ struct MenuBuilder {
 
     // MARK: - Merge Usage
 
-    private func tooltipSources(_ sources: [(String, UsageSummary?)], now: Date) -> SourceSummaries {
+    private func tooltipFamilies(_ sources: [UsageSummary?], now: Date) -> FamilySummaries {
         var days: [String: [DailyUsage]] = [:]
-        for (fallback, summary) in sources {
-            guard let summary else { continue }
-            for (name, rows) in summary.familyDays ?? [fallback: summary.byDay] {
-                days[name, default: []].append(contentsOf: rows)
+        for case let summary? in sources {
+            // A pre-3.0.1 snapshot may still have client labels until the first refresh.
+            for (name, rows) in summary.familyDays ?? ["Other": summary.byDay] {
+                let family = UsageFamilyRollup.names.contains(name) ? name : "Other"
+                days[family, default: []].append(contentsOf: rows)
             }
         }
-        let order = ["Claude Code", "Codex", "OpenCode", "Qoder", "Gemini", "Claude", "GPT", "其他模型", "待分类"]
-        return SourceSummaries(groups: order.compactMap { name in
-            days[name].map { (name, mergeDays($0, now: now)) }
+        return FamilySummaries(groups: UsageFamilyRollup.names.compactMap { name in
+            days[name].map { (name, UsageSummary.mergeDays($0, now: now)) }
         })
     }
 
     private func makeFieldTooltips(_ sources: [(name: String, usage: DailyUsage)], total: DailyUsage) -> MenuUsageRowView.FieldTooltips? {
-        guard sources.count >= 2 || sources.contains(where: { ["Gemini", "Claude", "GPT", "Qoder"].contains($0.name) }) else { return nil }
+        guard !sources.isEmpty else { return nil }
         return .init(
             tokens: sourceTooltip(sources, total: total) { "\(humanizeTokens($0.tokens)) Tok" },
             count: sourceTooltip(sources, total: total) { "\(humanizeCount($0.messageCount))次" },
@@ -176,73 +181,7 @@ struct MenuBuilder {
     func mergeUsage(_ summaries: [UsageSummary?], now: Date = Date()) -> UsageSummary? {
         let availableSummaries = summaries.compactMap { $0 }
         guard !availableSummaries.isEmpty else { return nil }
-        return mergeDays(availableSummaries.flatMap(\.byDay), now: now)
-    }
-
-    private func mergeDays(_ rows: [DailyUsage], now: Date) -> UsageSummary {
-
-        var mergedByDay: [String: (tokens: Int, cost: Double, messages: Int)] = [:]
-        var unpricedDays = Set<String>()
-
-        for day in rows {
-            if day.unpriced == true { unpricedDays.insert(day.date) }
-            let prior = mergedByDay[day.date] ?? (tokens: 0, cost: 0, messages: 0)
-            mergedByDay[day.date] = (prior.tokens + day.tokens, prior.cost + day.costCNY, prior.messages + day.messageCount)
-        }
-
-        let byDay = mergedByDay.map { (date, data) in
-            DailyUsage(
-                date: date,
-                tokens: data.tokens,
-                costCNY: data.cost,
-                messageCount: data.messages, unpriced: unpricedDays.contains(date) ? true : nil
-            )
-        }.sorted { $0.date > $1.date }
-
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-        let todayStr = DateFormatter.yyyyMMdd.string(from: now)
-
-        var recent7Days: [String] = []
-        for i in 0..<7 {
-            if let date = calendar.date(byAdding: .day, value: -i, to: now) {
-                recent7Days.append(DateFormatter.yyyyMMdd.string(from: date))
-            }
-        }
-
-        let weekRows = byDay.filter { recent7Days.contains($0.date) }
-        let weekTotal = DailyUsage(
-            date: "week",
-            tokens: weekRows.reduce(0) { $0 + $1.tokens },
-            costCNY: weekRows.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: weekRows.reduce(0) { $0 + $1.messageCount },
-            unpriced: weekRows.contains { $0.unpriced == true } ? true : nil
-        )
-
-        let monthPrefix = String(todayStr.prefix(7))
-        let monthRows = byDay.filter { $0.date.hasPrefix(monthPrefix) }
-        let monthTotal = DailyUsage(
-            date: "month",
-            tokens: monthRows.reduce(0) { $0 + $1.tokens },
-            costCNY: monthRows.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: monthRows.reduce(0) { $0 + $1.messageCount },
-            unpriced: monthRows.contains { $0.unpriced == true } ? true : nil
-        )
-
-        let allTimeTotal = DailyUsage(
-            date: "all",
-            tokens: byDay.reduce(0) { $0 + $1.tokens },
-            costCNY: byDay.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: byDay.reduce(0) { $0 + $1.messageCount },
-            unpriced: unpricedDays.isEmpty ? nil : true
-        )
-
-        return UsageSummary(
-            byDay: byDay,
-            weekTotal: weekTotal,
-            monthTotal: monthTotal,
-            allTimeTotal: allTimeTotal
-        )
+        return UsageSummary.mergeDays(availableSummaries.flatMap(\.byDay), now: now)
     }
 
     // MARK: - Helpers
@@ -285,13 +224,4 @@ struct MenuBuilder {
         if scalar.value == 0x3000 { return true }
         return false
     }
-}
-
-extension DateFormatter {
-    static let yyyyMMdd: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        return formatter
-    }()
 }

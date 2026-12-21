@@ -8,19 +8,18 @@
   A native macOS menu bar app for tracking local AI coding token usage, estimated cost, and Codex quotas.
 </p>
 
-TokenMeter gives Claude Code, Codex, OpenCode, Qoder and Antigravity users one lightweight view of their local usage. It runs without a Dock icon, refreshes automatically, and keeps usage processing on the Mac.
+TokenMeter shows local usage across Codex, Qoder and Antigravity by model family. It runs without a Dock icon, refreshes automatically, and keeps usage processing on the Mac.
 
 ## Features
 
-- Tracks Claude Code usage from local JSONL session logs.
 - Tracks Codex usage and model-aware estimated cost from local sessions, including side and temporary chats found only in the local SQLite log database.
-- Reads OpenCode assistant usage from its local SQLite database, including live WAL data.
+- Imports Claude Code and OpenCode history once, preserving daily tokens, calls and cost.
 - Tracks named Qoder models across local sessions and subagents. Skips routing tiers and messages without token usage.
 - Counts completed Antigravity Desktop and CLI model steps. Gemini and Claude costs are API equivalents, not charges against a subscription.
 - Shows the official Antigravity 5H and 7D remaining allowance separately for each model group when the signed-in `agy` CLI reports it. Token tracking works without the CLI.
 - Refreshes the official Codex main quota every five minutes while locally active, every 30 minutes while idle, and on menu open with a shared 60-second debounce.
 - Aggregates daily, weekly, monthly, and all-time token counts, calls, and cost.
-- Hover over tokens, calls or cost to see Gemini and Claude by model family across clients. Codex and other sources stay distinct; an unmapped Antigravity model is not relabeled Gemini or Claude.
+- Hover over tokens, calls or cost to see GPT, Gemini, Claude, Qwen, GLM, DeepSeek, MiniMax, Kimi and Step across clients. Active families are sorted by tokens in the selected period. Unidentified models appear last under `Other`. Each model keeps its own pricing.
 - Codex and Antigravity quotas share percentage, reset countdown and cycle-time columns. Either can appear without the other. [Antigravity quotas](https://antigravity.google/docs/plans/) are specific to that product, not a Google AI plan balance.
 - A full Antigravity 5H window shows 100% without a countdown; the CLI can return a moving five-hour deadline while it is idle. Once any quota is used, the reported deadline is shown. A full-looking window whose deadline stays unchanged across two reads at least 30 seconds apart is treated as started, and its countdown appears. After a temporary query failure, unexpired readings from this run are marked “上次读取” for at most 45 minutes from the last success; unverified accounts and successful empty replies clear them.
 - Uses incremental caches for quick refreshes after the first scan.
@@ -69,7 +68,7 @@ To create a release bundle without installing anything or changing `launchctl` s
 bash scripts/package.sh --arch universal --output-dir dist
 ```
 
-This produces `dist/TokenMeter.app` and `dist/TokenMeter-v3.0.0-macos-universal.zip` without writing to `/Applications`.
+This produces `dist/TokenMeter.app` and `dist/TokenMeter-v3.0.1-macos-universal.zip` without writing to `/Applications`.
 
 ## Signing, notarization, and Gatekeeper
 
@@ -81,7 +80,7 @@ Do not disable Gatekeeper globally. In Finder, Control-click `TokenMeter.app`, c
 
 TokenMeter scans supported logs and databases locally and read-only:
 
-- Claude Code, Codex and Qoder JSONL logs are opened for local parsing only.
+- Codex and Qoder JSONL logs are opened for local parsing only. Claude Code logs are read during the one-time history import.
 - Antigravity reads the canonical `brain/<conversation>/.system_generated/logs/transcript.jsonl` in `~/.gemini/antigravity/` and `~/.gemini/antigravity-cli/`. Exported copies, prompts and thinking text are not used to compute usage. Quotas come from `agy usage --json` with its existing sign-in, never inferred from token volume.
 - Codex, OpenCode and the optional AI Panel usage index are opened in read-only mode. TokenMeter leaves their SQLite databases and WAL files unchanged.
 - Token usage, prompts, logs, and derived cost data are not uploaded by TokenMeter.
@@ -92,20 +91,18 @@ The app contains no telemetry or analytics service. Its bundled pricing table is
 
 ## How it works
 
-Every five minutes TokenMeter:
+On the first launch of 3.0.1 or later, TokenMeter imports Claude Code history from `~/.claude/projects/**/*.jsonl` and OpenCode history from `~/.local/share/opencode/opencode.db` (or `OPENCODE_DB_PATH`). Each completed import freezes daily totals and family breakdowns in `~/Library/Application Support/TokenMeter/` as `claude-history-v1.json` and `openCode-history-v1.json`. These files contain no prompts or request identifiers. Removing an archive permits another import on the next launch. A failed import retains the previous snapshot and retries on the next launch.
 
-1. Scans Claude Code assistant messages in `~/.claude/projects/**/*.jsonl`.
-2. Scans Codex sessions in `~/.codex/sessions/**/*.jsonl` and supplements them with deduplicated side or temporary chats from `~/.codex/logs_2.sqlite`.
-3. Reads OpenCode assistant messages from `~/.local/share/opencode/opencode.db` using a read-only SQLite connection.
-4. Reads completed Gemini and Claude steps from Antigravity. Uncached input, cache reads and output are counted separately; recorded output already includes reasoning.
-5. Scans Qoder project JSONL files and their `<session>/subagents/*.jsonl` files under `~/.qoder/projects/`. The first scan includes existing history. Later scans update changed files and deduplicate requests across sessions. Input already includes cached tokens.
-6. Calculates virtual cost using each record's date and the bundled price table, then updates the summary, history and available quota windows.
+Every five minutes TokenMeter refreshes active sources.
 
-Set `OPENCODE_DB_PATH` to override the default OpenCode database location. Missing, corrupt, or incompatible rows are skipped without preventing the other sources from loading.
+1. Scan Codex sessions in `~/.codex/sessions/**/*.jsonl` and supplement them with deduplicated side or temporary chats from `~/.codex/logs_2.sqlite`.
+2. Read completed model steps from Antigravity. Uncached input, cache reads and output are counted separately. Recorded output already includes reasoning.
+3. Scan Qoder project JSONL files and their `<session>/subagents/*.jsonl` files under `~/.qoder/projects/`. The first scan includes existing history. Later scans update changed files and deduplicate requests across sessions. Input already includes cached tokens.
+4. Calculate cost using each record's date and the bundled price table. Combine these daily totals with archived history for the day, week, month and all-time views.
 
 If the app can list Qoder sessions but macOS denies reading a main log, TokenMeter can use the matching Qoder counters in AI Panel's local `~/.r2c/logs/session-capture.db`. It reads only request accounting fields in `session_model_usage`. A readable log with no usage stays empty. Routing tiers are always excluded.
 
-The first import for a blocked session is limited to the requests still in the index. TokenMeter caches the counters with hashed identifiers while that session exists, so index rotation and restarts do not subtract prior usage. Readable JSONL takes precedence when access returns. [Pricing audit for 3.0.0](docs/pricing-2026-12-21-v3.md).
+The first import for a blocked session is limited to the requests still in the index. TokenMeter caches the counters with hashed identifiers while that session exists, so index rotation and restarts do not subtract prior usage. Readable JSONL takes precedence when access returns. [Pricing audit for 3.0.1](docs/pricing-2026-12-21-v3.md).
 
 On startup, the last complete local-usage summary is restored immediately while scans refresh in the background. Summary snapshots are keyed by the bundled pricing catalog, so an old-price summary is never reused after a pricing change. First launches and missing/corrupt snapshots show a loading row rather than hiding usage or displaying a false zero; completed empty scans show an empty state. Incremental caches and summary snapshots are saved atomically. Open menus keep their current rows until closed to preserve menu tracking and settings interactions.
 

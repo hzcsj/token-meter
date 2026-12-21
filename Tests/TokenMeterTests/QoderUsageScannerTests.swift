@@ -60,7 +60,11 @@ final class QoderUsageScannerTests: XCTestCase {
         let summary = try XCTUnwrap(scanner.scan(now: now))
         XCTAssertEqual(summary.byDay.first?.date, "2026-12-22")
         XCTAssertEqual(summary.allTimeTotal.tokens, 480)
-        XCTAssertEqual(summary.familyDays?["Qoder"], summary.byDay)
+        XCTAssertEqual(summary.familyDays?.keys.sorted(), ["GLM", "Qwen"])
+        XCTAssertEqual(summary.familyDays?["Qwen"]?.first?.tokens, 360)
+        XCTAssertEqual(summary.familyDays?["Qwen"]?.first?.messageCount, 3)
+        XCTAssertEqual(summary.familyDays?["GLM"]?.first?.tokens, 120)
+        XCTAssertEqual(summary.familyDays?["GLM"]?.first?.costCNY, records[2].costCNY)
     }
 
     func testBackfillRescanAndAppendDeduplicateMainAndSubagentRequests() throws {

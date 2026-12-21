@@ -102,6 +102,7 @@ final class CodexArchiveTests: XCTestCase {
         let first = try XCTUnwrap(scanner.scan().summary)
         XCTAssertEqual(first.allTimeTotal.tokens, 110_120)
         XCTAssertEqual(first.allTimeTotal.messageCount, 2)
+        XCTAssertEqual(first.familyDays, ["GPT": first.byDay])
         XCTAssertEqual(first.allTimeTotal.costCNY, 1.652, accuracy: 0.000001)
         XCTAssertEqual(first.weekTotal.tokens, 0)
         try FileManager.default.removeItem(at: plain)

@@ -60,46 +60,95 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
         XCTAssertEqual(rows.map(\.countdown), ["—"])
     }
 
-    func testQoderBreakdownAppearsOnceAlongsideExistingUsage() throws {
-        let menu = MenuBuilder().build(claudeUsage: nil, codexUsage: data(nil, 2), openCodeUsage: nil,
-                                       qoderUsage: data("Qoder", 3), codexQuota: nil, now: now)
+    func testQoderFamiliesShareAllThreeTooltipsWithoutAddingToTotals() throws {
+        let models = ["qwen4-max", "qwen3.8-max", "qwen3.8-flash", "glm-5.4", "glm-5.3", "glm-5.3-flash",
+                      "deepseek-v4-pro", "deepseek-flash", "minimax-m4", "minimax-m3.1-flash", "step-5", "kimi-k3.1-pro"]
+        let records = models.map {
+            UsageRecord(messageId: $0, timestamp: now, model: $0,
+                        tokens: .init(input: 8, output: 2, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0),
+                        costCNY: 1, source: .qoder)
+        }
+        let summary = try XCTUnwrap(UsageSummary.aggregate(records, now: now))
+        let menu = MenuBuilder().build(claudeUsage: nil, codexUsage: data("GPT", 2), openCodeUsage: data("Qwen", 1),
+                                       antigravityUsage: data("Gemini", 1), qoderUsage: summary, codexQuota: nil, now: now)
         let rows = menu.items.compactMap { $0.view as? MenuUsageRowView }
         XCTAssertEqual(rows.count, 4)
         for row in rows {
             let fields = row.subviews.compactMap { $0 as? MenuTooltipTextField }
             XCTAssertEqual(fields.count, 3)
             for field in fields {
-                XCTAssertEqual(field.tooltipRows.map(\.name), ["Codex", "Qoder", "合计"])
+                XCTAssertEqual(field.tooltipRows.map(\.name), [
+                    "GPT", "Qwen", "Gemini", "GLM", "DeepSeek", "MiniMax", "Kimi", "Step", "合计"
+                ])
             }
-            XCTAssertEqual(fields.first { $0.stringValue == "5次" }?.tooltipRows.map(\.value), ["2次", "3次", "5次"])
+            XCTAssertEqual(fields[0].tooltipRows.map(\.value),
+                           [246, 153, 123, 30, 20, 20, 10, 10, 612].map { "\($0) Tok" })
+            let calls = [2, 4, 1, 3, 2, 2, 1, 1, 16]
+            XCTAssertEqual(fields[1].tooltipRows.map(\.value), calls.map { "\($0)次" })
+            XCTAssertEqual(fields[2].tooltipRows.map(\.value), calls.map { "¥\($0).00" })
         }
     }
 
-    func testModelFamiliesCombineAcrossClientsWithoutDoubleCounting() throws {
-        let ag = data("Gemini", 5), claude = data("Claude", 3), moreClaude = data("Claude", 1)
-        var combined = ag
-        combined.familyDays?["Claude"] = moreClaude.byDay
-        combined = UsageSummary(byDay: ag.byDay + moreClaude.byDay, weekTotal: ag.weekTotal, monthTotal: ag.monthTotal,
-                                allTimeTotal: ag.allTimeTotal, familyDays: combined.familyDays)
-        let menu = MenuBuilder().build(claudeUsage: claude, codexUsage: data(nil, 2), openCodeUsage: nil,
-                                      antigravityUsage: combined, codexQuota: nil, now: now)
-        for row in menu.items.compactMap({ $0.view as? MenuUsageRowView }) {
+    func testQoderOnlyShowsActiveFamiliesForEachPeriod() throws {
+        let today = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-21T06:00:00Z"))
+        let records = [("Qwen/Qwen4-Max", 0), ("glm-5.4", 1), ("minimax-m4", 9), ("kimi-k3.1-pro", 35)].map { model, days in
+            UsageRecord(messageId: model, timestamp: today.addingTimeInterval(-Double(days) * 86400), model: model,
+                        tokens: .init(input: days + 1, output: 1, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0),
+                        costCNY: 1, source: .qoder)
+        }
+        let menu = MenuBuilder().build(claudeUsage: nil, codexUsage: nil, openCodeUsage: nil,
+                                       qoderUsage: UsageSummary.aggregate(records, now: today), codexQuota: nil, now: today)
+        let rows = menu.items.compactMap { $0.view as? MenuUsageRowView }
+        let expected = [["Qwen"], ["GLM"], ["MiniMax"], ["Kimi"], ["GLM", "Qwen"],
+                        ["MiniMax", "GLM", "Qwen"], ["Kimi", "MiniMax", "GLM", "Qwen"]]
+        XCTAssertEqual(rows.count, expected.count)
+        for (row, names) in zip(rows, expected) {
             let fields = row.subviews.compactMap { $0 as? MenuTooltipTextField }
             XCTAssertEqual(fields.count, 3)
-            for f in fields { XCTAssertEqual(f.tooltipRows.map(\.name), ["Codex","Gemini","Claude","合计"]) }
-            XCTAssertEqual(fields[1].tooltipRows.map(\.value), ["2次","5次","4次","11次"])
-            XCTAssertEqual(fields[2].tooltipRows.map(\.value), ["¥2.00","¥5.00","¥4.00","¥11.00"])
+            for field in fields { XCTAssertEqual(field.tooltipRows.map(\.name), names + ["合计"]) }
         }
-        XCTAssertEqual(UsageFamilyRollup.label(model: "google/gemini-4-neon-high", source: .opencode), "Gemini")
-        XCTAssertEqual(UsageFamilyRollup.label(model: "Claude Opus 5.5 (High)", source: .antigravity), "Claude")
-        XCTAssertEqual(UsageFamilyRollup.label(model: "qwen4-max", source: .claude), "Claude Code")
-        XCTAssertEqual(UsageFamilyRollup.label(model: "unmapped", source: .antigravity), "其他模型")
+    }
+
+    func testModelFamiliesCombineAcrossClientsAndUnknownIdsStayLast() throws {
+        let records = [("Gemini 4", 5), ("Claude Opus 5.5 (High)", 1), ("openai/gpt-6.3", 2)].map { model, tokens in
+            UsageRecord(messageId: model, timestamp: now, model: model,
+                        tokens: .init(input: tokens * 123, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0),
+                        costCNY: Double(tokens), source: .antigravity)
+        }
+        let menu = MenuBuilder().build(claudeUsage: data("Claude", 3), codexUsage: data("GPT", 6),
+                                       openCodeUsage: data("OpenCode", 20),
+                                       antigravityUsage: UsageSummary.aggregate(records, now: now),
+                                       qoderUsage: data("Qoder", 10), codexQuota: nil, now: now)
+        let rows = menu.items.compactMap { $0.view as? MenuUsageRowView }
+        XCTAssertEqual(rows.count, 4)
+        for row in rows {
+            let fields = row.subviews.compactMap { $0 as? MenuTooltipTextField }
+            XCTAssertEqual(fields.count, 3)
+            for field in fields {
+                XCTAssertEqual(field.tooltipRows.map(\.name), ["GPT", "Gemini", "Claude", "Other", "合计"])
+            }
+            XCTAssertEqual(fields[1].tooltipRows.map(\.value), ["7次", "1次", "4次", "30次", "42次"])
+            XCTAssertEqual(fields[2].tooltipRows.map(\.value), ["¥8.00", "¥5.00", "¥4.00", "¥30.00", "¥47.00"])
+        }
+    }
+
+    func testFamilyLabelsUseModelIdOnly() {
+        for (id, family) in [
+            "google/gemini-4-neon-high": "Gemini", "Claude Opus 5.5 (High)": "Claude",
+            "qwen4-max": "Qwen", "Qwen3.7-Max-DogFooding[1M]": "Qwen", "provider/GLM-5.4": "GLM",
+            "openai/GPT-6.3-astra": "GPT", "codex-auto-review": "Other", "": "Other",
+            "unknown": "Other", "stepwise": "Other", "foo/qwenish": "Other", "Claude Code": "Other"
+        ] {
+            XCTAssertEqual(UsageFamilyRollup.label(model: id), family, id)
+        }
     }
 
     // Optional visual acceptance artifact assembled from the production row and tooltip views.
     func testRenderAcceptanceFixtureWhenRequested() throws {
         guard let path = ProcessInfo.processInfo.environment["TOKENMETER_ACCEPTANCE_PNG"] else { return }
         let liveQoder = ProcessInfo.processInfo.environment["TOKENMETER_ACCEPTANCE_LOCAL_QODER"] == "1"
+        let metric = ProcessInfo.processInfo.environment["TOKENMETER_ACCEPTANCE_FIELD"] ?? "cost"
+        let history = ProcessInfo.processInfo.environment["TOKENMETER_ACCEPTANCE_HISTORY"] == "1"
         let menu: NSMenu
         if liveQoder {
             let snapshot = try XCTUnwrap(UsageSnapshotStore().load())
@@ -108,19 +157,37 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
                                        openCodeUsage: snapshot.openCode, antigravityUsage: snapshot.antigravity,
                                        qoderUsage: summary, codexQuota: nil)
             let usage = menu.items.compactMap { $0.view as? MenuUsageRowView }
-            let daily = try XCTUnwrap(usage.first)
-            let history = try XCTUnwrap(usage.last)
-            for (row, expected) in [(daily, try XCTUnwrap(summary.today)), (history, summary.allTimeTotal)] {
+            let sources = [snapshot.claude, snapshot.codex, snapshot.openCode, snapshot.antigravity, summary].compactMap { $0 }
+            let families = try sources.map { try XCTUnwrap($0.familyDays) }
+            XCTAssertTrue(families.allSatisfy { Set($0.keys).isSubset(of: UsageFamilyRollup.names) })
+            let totals = try XCTUnwrap(MenuBuilder().mergeUsage(sources))
+            let periods = Array(totals.byDay.prefix(7)) + [totals.weekTotal, totals.monthTotal, totals.allTimeTotal]
+            XCTAssertEqual(usage.count, periods.count)
+            for (row, period) in zip(usage, periods) {
                 let fields = row.subviews.compactMap { $0 as? MenuTooltipTextField }
                 XCTAssertEqual(fields.count, 3)
+                var expected: [(String, DailyUsage)] = []
+                for name in UsageFamilyRollup.names {
+                    let days = families.flatMap { $0[name] ?? [] }
+                    let group = UsageSummary.mergeDays(days, now: Date())
+                    let candidates = group.byDay + [group.weekTotal, group.monthTotal, group.allTimeTotal]
+                    if let value = candidates.first(where: { $0.date == period.date }), value.messageCount > 0 {
+                        expected.append((name, value))
+                    }
+                }
+                expected.sort { ($0.0 == "Other" ? -1 : $0.1.tokens) > ($1.0 == "Other" ? -1 : $1.1.tokens) }
+                XCTAssertEqual(expected.reduce(0) { $0 + $1.1.tokens }, period.tokens)
+                XCTAssertEqual(expected.reduce(0) { $0 + $1.1.messageCount }, period.messageCount)
+                XCTAssertEqual(expected.reduce(0.0) { $0 + $1.1.costCNY }, period.costCNY, accuracy: 0.000001)
                 for field in fields {
-                    let parts = field.tooltipRows.filter { $0.name == "Qoder" }
-                    XCTAssertEqual(parts.count, 1)
-                    if field.identifier?.rawValue == "usage.cost" { XCTAssertEqual(parts.first?.value, expected.displayCost) }
+                    XCTAssertEqual(field.tooltipRows.map(\.name), expected.map { $0.0 } + ["合计"])
+                    if field.identifier?.rawValue == "usage.cost" {
+                        XCTAssertEqual(field.tooltipRows.map(\.value), expected.map { $0.1.displayCost } + [period.displayCost])
+                    }
                 }
             }
         } else {
-            menu = MenuBuilder().build(claudeUsage: data("Claude", 3), codexUsage: data(nil, 2), openCodeUsage: nil,
+            menu = MenuBuilder().build(claudeUsage: data("Claude", 3), codexUsage: data("GPT", 2), openCodeUsage: nil,
                                        antigravityUsage: data("Gemini", 5), codexQuota: codex,
                                        antigravityQuota: google, now: now)
         }
@@ -147,17 +214,18 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
             row.translatesAutoresizingMaskIntoConstraints = true
             row.autoresizingMask = []
             row.setFrameOrigin(.init(x: 8, y: y))
-            if field == nil {
+            if field == nil || (history && row is MenuUsageRowView) {
                 field = row.subviews.compactMap { $0 as? MenuTooltipTextField }.first {
-                    !liveQoder || $0.identifier?.rawValue == "usage.cost"
+                    !liveQoder || $0.identifier?.rawValue == "usage.\(metric)"
                 }
             }
         }
         let anchor = try XCTUnwrap(field)
         let tooltip = MenuSourceTooltipView(rows: anchor.tooltipRows)
         let anchorFrame = anchor.convert(anchor.bounds, to: canvas)
+        let originY = history ? anchorFrame.maxY + 2 : anchorFrame.minY - tooltip.frame.height - 2
         tooltip.setFrameOrigin(.init(x: min(anchorFrame.minX, width - tooltip.frame.width - 10),
-                                     y: max(4, anchorFrame.minY - tooltip.frame.height - 2)))
+                                     y: min(height - tooltip.frame.height - 4, max(4, originY))))
         canvas.addSubview(tooltip)
         canvas.layoutSubtreeIfNeeded(); canvas.displayIfNeeded()
         let bitmap = try XCTUnwrap(canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds))

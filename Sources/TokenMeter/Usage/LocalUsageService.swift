@@ -50,22 +50,31 @@ struct UsageSnapshotStore {
 // Initialize and scan the potentially large file caches off the UI actor.
 // Each mutable incremental cache belongs to this actor and scans never overlap.
 private actor LocalUsageScanner {
-    private lazy var claude = ClaudeUsageScanner()
+    private let previous: LocalUsageSnapshot?
+    private lazy var claude = LegacyUsageArchive.load(.claude, previous: previous?.claude) {
+        try ClaudeUsageScanner().scan()
+    }
+    private lazy var openCode = LegacyUsageArchive.load(.openCode, previous: previous?.openCode) {
+        try OpenCodeUsageScanner().scan()
+    }
     private lazy var codex = CodexUsageScanner()
-    private lazy var openCode = OpenCodeUsageScanner()
     private lazy var antigravity = AntigravityUsageScanner()
     private lazy var qoder = QoderUsageScanner()
+
+    init(previous: LocalUsageSnapshot?) {
+        self.previous = previous
+    }
 
     func scan() -> LocalUsageSnapshot {
         // Worker actors do not have the main run loop's frequent autorelease drain.
         // Chunk/file pools bound cold-scan memory; this pool also drains aggregation.
         autoreleasepool {
-            let claudeUsage = claude.scan()
+            let now = Date()
             let (codexUsage, quota) = codex.scan()
             return LocalUsageSnapshot(
-                claude: claudeUsage,
+                claude: claude.summary(now: now),
                 codex: codexUsage,
-                openCode: openCode.scan(),
+                openCode: openCode.summary(now: now),
                 antigravity: antigravity.scan(),
                 qoder: qoder.scan(),
                 codexQuota: quota
@@ -87,9 +96,10 @@ final class LocalUsageService {
     init(store: UsageSnapshotStore = UsageSnapshotStore(),
          scan: (() async -> LocalUsageSnapshot)? = nil) {
         self.store = store
-        let scanner = LocalUsageScanner()
+        let previous = store.load()
+        let scanner = LocalUsageScanner(previous: previous)
         self.scan = scan ?? { await scanner.scan() }
-        snapshot = store.load()
+        snapshot = previous
     }
 
     @discardableResult

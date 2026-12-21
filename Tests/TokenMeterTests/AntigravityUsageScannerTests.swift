@@ -511,12 +511,14 @@ final class AntigravityUsageScannerTests: XCTestCase {
 
     func testMenuAggregationTooltipsAndAbsentUserUnchanged() throws {
         let today = DateFormatter.yyyyMMdd.string(from: Date())
-        let claude = makeSummary(days: [DailyUsage(date: today, tokens: 100, costCNY: 1.0, messageCount: 1)])
-        let codex = makeSummary(days: [DailyUsage(date: today, tokens: 200, costCNY: 2.0, messageCount: 2)])
+        var claude = makeSummary(days: [DailyUsage(date: today, tokens: 100, costCNY: 1.0, messageCount: 1)])
+        var codex = makeSummary(days: [DailyUsage(date: today, tokens: 200, costCNY: 2.0, messageCount: 2)])
         var antigravity = makeSummary(days: [DailyUsage(date: today, tokens: 400, costCNY: 3.5, messageCount: 4)])
+        claude.familyDays = ["Claude": claude.byDay]
+        codex.familyDays = ["GPT": codex.byDay]
         antigravity.familyDays = ["Gemini": antigravity.byDay]
 
-        // 1) Absent Antigravity user: menu and tooltips remain identical to prior 3-source behavior.
+        // 1) Only include families with local activity.
         let absentMenu = MenuBuilder().build(
             claudeUsage: claude,
             codexUsage: codex,
@@ -527,13 +529,13 @@ final class AntigravityUsageScannerTests: XCTestCase {
         let absentRows = absentMenu.items.compactMap { $0.view as? MenuUsageRowView }
         let absentTodayRow = try XCTUnwrap(absentRows.first)
         XCTAssertEqual(tooltipRows("usage.tokens", in: absentTodayRow), [
-            MenuTooltipRow(name: "Claude Code", value: "100 Tok"),
-            MenuTooltipRow(name: "Codex", value: "200 Tok"),
+            MenuTooltipRow(name: "GPT", value: "200 Tok"),
+            MenuTooltipRow(name: "Claude", value: "100 Tok"),
             MenuTooltipRow(name: "合计", value: "300 Tok")
         ])
         XCTAssertEqual(tooltipRows("usage.cost", in: absentTodayRow), [
-            MenuTooltipRow(name: "Claude Code", value: "¥1.00"),
-            MenuTooltipRow(name: "Codex", value: "¥2.00"),
+            MenuTooltipRow(name: "GPT", value: "¥2.00"),
+            MenuTooltipRow(name: "Claude", value: "¥1.00"),
             MenuTooltipRow(name: "合计", value: "¥3.00")
         ])
 
@@ -552,21 +554,21 @@ final class AntigravityUsageScannerTests: XCTestCase {
         XCTAssertEqual(field("usage.cost", in: combinedTodayRow)?.stringValue, "¥6.50")
 
         XCTAssertEqual(tooltipRows("usage.tokens", in: combinedTodayRow), [
-            MenuTooltipRow(name: "Claude Code", value: "100 Tok"),
-            MenuTooltipRow(name: "Codex", value: "200 Tok"),
             MenuTooltipRow(name: "Gemini", value: "400 Tok"),
+            MenuTooltipRow(name: "GPT", value: "200 Tok"),
+            MenuTooltipRow(name: "Claude", value: "100 Tok"),
             MenuTooltipRow(name: "合计", value: "700 Tok")
         ])
         XCTAssertEqual(tooltipRows("usage.count", in: combinedTodayRow), [
-            MenuTooltipRow(name: "Claude Code", value: "1次"),
-            MenuTooltipRow(name: "Codex", value: "2次"),
             MenuTooltipRow(name: "Gemini", value: "4次"),
+            MenuTooltipRow(name: "GPT", value: "2次"),
+            MenuTooltipRow(name: "Claude", value: "1次"),
             MenuTooltipRow(name: "合计", value: "7次")
         ])
         XCTAssertEqual(tooltipRows("usage.cost", in: combinedTodayRow), [
-            MenuTooltipRow(name: "Claude Code", value: "¥1.00"),
-            MenuTooltipRow(name: "Codex", value: "¥2.00"),
             MenuTooltipRow(name: "Gemini", value: "¥3.50"),
+            MenuTooltipRow(name: "GPT", value: "¥2.00"),
+            MenuTooltipRow(name: "Claude", value: "¥1.00"),
             MenuTooltipRow(name: "合计", value: "¥6.50")
         ])
 

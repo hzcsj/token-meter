@@ -9,63 +9,48 @@ struct ClaudeUsageScanner {
         self.projectsDir = home.appendingPathComponent(".claude/projects", isDirectory: true)
     }
 
-    func scan() -> UsageSummary? {
-        guard FileManager.default.fileExists(atPath: projectsDir.path) else {
+    func scan() throws -> UsageSummary? {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: projectsDir.path)
+        } catch CocoaError.fileReadNoSuchFile {
             return nil
         }
 
         let fileManager = FileManager.default
+        var complete = true
         guard let enumerator = fileManager.enumerator(
             at: projectsDir,
             includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
+            options: [.skipsHiddenFiles], errorHandler: { _, _ in complete = false; return false }
         ) else {
-            return nil
+            throw CocoaError(.fileReadUnknown)
         }
 
         var allRecords: [UsageRecord] = []
         var seenMessageIds = Set<String>()
-        var validPaths = Set<String>()
 
         while let url = enumerator.nextObject() as? URL {
             guard url.pathExtension == "jsonl" else { continue }
 
-            validPaths.insert(url.path)
-
-            if !cache.needsRescan(url) {
-                if let cached = cache.get(url) {
-                    for record in cached where !seenMessageIds.contains(record.messageId) {
-                        allRecords.append(record)
-                        seenMessageIds.insert(record.messageId)
-                    }
-                }
-                continue
+            let records: [UsageRecord]
+            if !cache.needsRescan(url), let cached = cache.get(url) {
+                records = cached
+            } else {
+                records = try parseJSONL(url)
             }
-
-            guard let signature = FileSignature(url: url) else { continue }
-            let records = parseJSONL(url)
-
-            cache.set(url, signature: signature, data: records)
-
-            for record in records where !seenMessageIds.contains(record.messageId) {
+            for record in records where seenMessageIds.insert(record.messageId).inserted {
                 allRecords.append(record)
-                seenMessageIds.insert(record.messageId)
             }
         }
 
-        cache.cleanup(validPaths: validPaths)
-        cache.save()
-
-        return aggregate(allRecords)
+        guard complete else { throw CocoaError(.fileReadUnknown) }
+        return UsageSummary.aggregate(allRecords, now: Date())
     }
 
     // MARK: - Private
 
-    private func parseJSONL(_ url: URL) -> [UsageRecord] {
-        guard let data = try? String(contentsOf: url, encoding: .utf8) else {
-            return []
-        }
-
+    private func parseJSONL(_ url: URL) throws -> [UsageRecord] {
+        let data = try String(contentsOf: url, encoding: .utf8)
         var records: [UsageRecord] = []
         let lines = data.components(separatedBy: .newlines)
 
@@ -137,75 +122,6 @@ struct ClaudeUsageScanner {
         }
 
         return records
-    }
-
-    private func aggregate(_ records: [UsageRecord]) -> UsageSummary {
-        var byDate: [String: [UsageRecord]] = [:]
-        var families = UsageFamilyRollup()
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
-
-        for record in records {
-            let dateKey = formatter.string(from: record.timestamp)
-            families.add(record, day: dateKey)
-            byDate[dateKey, default: []].append(record)
-        }
-
-        var dailyUsages: [DailyUsage] = []
-        for (date, dayRecords) in byDate {
-            let tokens = dayRecords.reduce(0) { $0 + $1.tokens.total }
-            let cost = dayRecords.reduce(0.0) { $0 + $1.costCNY }
-            let count = dayRecords.count
-
-            dailyUsages.append(DailyUsage(
-                date: date,
-                tokens: tokens,
-                costCNY: cost,
-                messageCount: count
-            ))
-        }
-
-        dailyUsages.sort { $0.date > $1.date }
-
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
-
-        let now = Date()
-        let monthStart = calendar.date(from: calendar.dateComponents([.year, .month], from: now))!
-
-        let weekStart = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now))!
-        let weekStartKey = formatter.string(from: weekStart)
-        let weekDays = dailyUsages.filter { $0.date >= weekStartKey }
-        let weekTotal = DailyUsage(
-            date: "week",
-            tokens: weekDays.reduce(0) { $0 + $1.tokens },
-            costCNY: weekDays.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: weekDays.reduce(0) { $0 + $1.messageCount }
-        )
-
-        let monthRecords = records.filter { $0.timestamp >= monthStart }
-
-        let monthTotal = DailyUsage(
-            date: "month",
-            tokens: monthRecords.reduce(0) { $0 + $1.tokens.total },
-            costCNY: monthRecords.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: monthRecords.count
-        )
-
-        let allTimeTotal = DailyUsage(
-            date: "all",
-            tokens: records.reduce(0) { $0 + $1.tokens.total },
-            costCNY: records.reduce(0.0) { $0 + $1.costCNY },
-            messageCount: records.count
-        )
-
-        return UsageSummary(
-            byDay: dailyUsages,
-            weekTotal: weekTotal,
-            monthTotal: monthTotal,
-            allTimeTotal: allTimeTotal, familyDays: families.days
-        )
     }
 
     private func parseISO8601(_ str: String) -> Date? {

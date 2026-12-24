@@ -294,7 +294,7 @@ final class AntigravityUsageScannerTests: XCTestCase {
             plannerLine(
                 stepIndex: 9,
                 createdAt: "2026-12-07T04:06:00Z",
-                model: "claude-opus-5-6-thinking",
+                model: "claude-opus-99-1-thinking",
                 inputTokens: 500_000,
                 cacheReadTokens: 0,
                 outputTokens: 100_000

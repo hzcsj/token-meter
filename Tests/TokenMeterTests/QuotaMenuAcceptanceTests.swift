@@ -62,7 +62,8 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
 
     func testQoderFamiliesShareAllThreeTooltipsWithoutAddingToTotals() throws {
         let models = ["qwen4-max", "qwen3.8-max", "qwen3.8-flash", "glm-5.4", "glm-5.3", "glm-5.3-flash",
-                      "deepseek-v4-pro", "deepseek-flash", "minimax-m4", "minimax-m3.1-flash", "step-5", "kimi-k3.1-pro"]
+                      "deepseek-v4-pro", "deepseek-flash", "minimax-m4", "minimax-m3.1-flash", "step-5", "kimi-k3.1-pro",
+                      "ling-3.2-air", "ling-3.1-flash"]
         let records = models.map {
             UsageRecord(messageId: $0, timestamp: now, model: $0,
                         tokens: .init(input: 8, output: 2, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0),
@@ -78,12 +79,12 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
             XCTAssertEqual(fields.count, 3)
             for field in fields {
                 XCTAssertEqual(field.tooltipRows.map(\.name), [
-                    "GPT", "Qwen", "Gemini", "GLM", "DeepSeek", "MiniMax", "Kimi", "Step", "合计"
+                    "GPT", "Qwen", "Gemini", "GLM", "DeepSeek", "MiniMax", "Ling", "Kimi", "Step", "合计"
                 ])
             }
             XCTAssertEqual(fields[0].tooltipRows.map(\.value),
-                           [246, 153, 123, 30, 20, 20, 10, 10, 612].map { "\($0) Tok" })
-            let calls = [2, 4, 1, 3, 2, 2, 1, 1, 16]
+                           [246, 153, 123, 30, 20, 20, 20, 10, 10, 632].map { "\($0) Tok" })
+            let calls = [2, 4, 1, 3, 2, 2, 2, 1, 1, 18]
             XCTAssertEqual(fields[1].tooltipRows.map(\.value), calls.map { "\($0)次" })
             XCTAssertEqual(fields[2].tooltipRows.map(\.value), calls.map { "¥\($0).00" })
         }
@@ -197,7 +198,15 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
             return view
         }
         let width = (rows.map { $0.frame.width }.max() ?? 340) + 16
-        let height = rows.reduce(CGFloat(0)) { $0 + $1.frame.height } + 16
+        // The local-only fixture omits the quota rows above usage. Reserve room for a
+        // tall history tooltip so its frame cannot obscure the selected total.
+        let rowsHeight = rows.reduce(CGFloat(0)) { $0 + $1.frame.height }
+        var height = rowsHeight + 16
+        if history, let row = rows.last(where: { $0 is MenuUsageRowView }),
+           let field = row.subviews.compactMap({ $0 as? MenuTooltipTextField }).first {
+            let tooltipHeight = MenuSourceTooltipView(rows: field.tooltipRows).frame.height
+            height = max(height, tooltipHeight + row.frame.height + 22)
+        }
         let rect = NSRect(x: 0, y: 0, width: width, height: height)
         let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -206,7 +215,7 @@ final class QuotaMenuAcceptanceTests: XCTestCase {
         canvas.wantsLayer = true
         canvas.layer?.backgroundColor = NSColor(white: 0.15, alpha: 1).cgColor
         window.contentView = canvas
-        var y = height - 8
+        var y = rowsHeight + 8
         var field: MenuTooltipTextField?
         for row in rows {
             y -= row.frame.height

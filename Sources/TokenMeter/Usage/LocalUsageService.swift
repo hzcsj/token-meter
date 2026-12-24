@@ -39,6 +39,43 @@ struct UsageSnapshotStore {
         return try? JSONDecoder().decode(LocalUsageSnapshot.self, from: data)
     }
 
+    private static let prefix = "usage_snapshot_v1_"
+
+    private static func candidates(in directory: URL) -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles])) ?? []
+        return files.filter { $0.lastPathComponent.hasPrefix(prefix) && $0.pathExtension == "json" }
+            .sorted { (FileSignature(url: $0)?.mtime ?? .distantPast) > (FileSignature(url: $1)?.mtime ?? .distantPast) }
+    }
+
+    // Migration selects one generation. Recovery can show the latest available Qoder total.
+    static func latestQoder(in directory: URL, matching accepts: (String) -> Bool = { _ in true })
+        -> (key: String, summary: UsageSummary)? {
+        struct Partial: Decodable { let qoder: UsageSummary? }
+        for url in candidates(in: directory) {
+            let key = String(url.deletingPathExtension().lastPathComponent.dropFirst(prefix.count))
+            guard accepts(key), let data = try? Data(contentsOf: url),
+                  let summary = try? JSONDecoder().decode(Partial.self, from: data).qoder else { continue }
+            return (key, summary)
+        }
+        return nil
+    }
+
+    // Only the per-day counts are a valid lower bound across price catalogs.
+    func legacyMinimum(_ client: LegacyUsageArchive.Client) -> [DailyUsage] {
+        struct Partial: Decodable {
+            struct Days: Decodable { let byDay: [DailyUsage] }
+            let claude, openCode: Days?
+        }
+        for url in Self.candidates(in: fileURL.deletingLastPathComponent()) where url != fileURL {
+            guard let data = try? Data(contentsOf: url),
+                  let snapshot = try? JSONDecoder().decode(Partial.self, from: data) else { continue }
+            let days = client == .claude ? snapshot.claude : snapshot.openCode
+            if let days { return days.byDay }
+        }
+        return []
+    }
+
     func save(_ snapshot: LocalUsageSnapshot) {
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
@@ -51,18 +88,24 @@ struct UsageSnapshotStore {
 // Each mutable incremental cache belongs to this actor and scans never overlap.
 private actor LocalUsageScanner {
     private let previous: LocalUsageSnapshot?
-    private lazy var claude = LegacyUsageArchive.load(.claude, previous: previous?.claude) {
+    private let store: UsageSnapshotStore
+    private lazy var claude = LegacyUsageArchive.load(
+        .claude, previous: previous?.claude, minimum: store.legacyMinimum(.claude)
+    ) {
         try ClaudeUsageScanner().scan()
     }
-    private lazy var openCode = LegacyUsageArchive.load(.openCode, previous: previous?.openCode) {
+    private lazy var openCode = LegacyUsageArchive.load(
+        .openCode, previous: previous?.openCode, minimum: store.legacyMinimum(.openCode)
+    ) {
         try OpenCodeUsageScanner().scan()
     }
     private lazy var codex = CodexUsageScanner()
     private lazy var antigravity = AntigravityUsageScanner()
     private lazy var qoder = QoderUsageScanner()
 
-    init(previous: LocalUsageSnapshot?) {
+    init(previous: LocalUsageSnapshot?, store: UsageSnapshotStore) {
         self.previous = previous
+        self.store = store
     }
 
     func scan() -> LocalUsageSnapshot {
@@ -97,7 +140,7 @@ final class LocalUsageService {
          scan: (() async -> LocalUsageSnapshot)? = nil) {
         self.store = store
         let previous = store.load()
-        let scanner = LocalUsageScanner(previous: previous)
+        let scanner = LocalUsageScanner(previous: previous, store: store)
         self.scan = scan ?? { await scanner.scan() }
         snapshot = previous
     }
@@ -115,7 +158,7 @@ final class LocalUsageService {
             codex: updated.codex ?? snapshot?.codex,
             openCode: updated.openCode,
             antigravity: updated.antigravity,
-            qoder: updated.qoder,
+            qoder: updated.qoder ?? snapshot?.qoder,
             codexQuota: updated.codexQuota ?? snapshot?.codexQuota
         )
         snapshot = retained

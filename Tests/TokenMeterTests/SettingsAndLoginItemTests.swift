@@ -329,7 +329,12 @@ final class SettingsAndLoginItemTests: XCTestCase {
             ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
             "Requires an interactive WindowServer session"
         )
-        _ = NSApplication.shared
+        let app = NSApplication.shared
+        if !app.isActive {
+            if #available(macOS 14, *) { app.activate() }
+            else { app.activate(ignoringOtherApps: false) }
+            _ = waitUntil(timeout: 0.3) { app.isActive }
+        }
         let loginItems = FakeLoginItemManager(enabled: true)
         let controller = SettingsMenuController(
             appName: "TokenMeter",
@@ -346,6 +351,8 @@ final class SettingsAndLoginItemTests: XCTestCase {
 
         var didPresentMenu = false
         var completedClickCount = 0
+        var activeDuringClick = false
+        var toggleChanged = false
         var remainedVisible = false
         let clickTimer = Timer(timeInterval: 0.05, repeats: true) { timer in
             if toggleView.window?.isVisible == true {
@@ -355,11 +362,14 @@ final class SettingsAndLoginItemTests: XCTestCase {
                 timer.invalidate()
                 return
             }
+            activeDuringClick = activeDuringClick || NSApp.isActive
+            let before = toggleView.isOn
             if self.performTrackedClick(
                 on: toggleView,
                 eventNumber: completedClickCount + 1
             ) {
                 completedClickCount += 1
+                toggleChanged = toggleChanged || before != toggleView.isOn
             }
         }
         let inspectTimer = Timer(timeInterval: 0.05, repeats: true) { timer in
@@ -386,7 +396,11 @@ final class SettingsAndLoginItemTests: XCTestCase {
         try XCTSkipIf(!didPresentMenu, "WindowServer did not present the tracked menu")
         XCTAssertEqual(completedClickCount, 6)
         XCTAssertTrue(remainedVisible)
-        XCTAssertTrue(waitUntil { loginItems.setValues.count == 1 })
+        let didSet = waitUntil { loginItems.setValues.count == 1 }
+        // An inactive XCTest host can present the popup without dispatching NSButtonCell actions.
+        try XCTSkipIf(!activeDuringClick && !toggleChanged && loginItems.setValues.isEmpty,
+                      "Inactive test host delivered no tracked button actions")
+        XCTAssertTrue(didSet)
         XCTAssertTrue(loginItems.enabled)
         XCTAssertEqual(loginItems.setValues, [true])
     }

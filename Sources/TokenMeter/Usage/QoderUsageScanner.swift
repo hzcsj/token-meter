@@ -4,7 +4,9 @@ import os
 final class QoderUsageScanner {
     private static let logger = Logger(subsystem: "io.github.hzcsj.tokenmeter", category: "Qoder")
     private let projectsDir: URL
-    private let cache: IncrementalCache<[UsageRecord]>
+    private let cache: URL
+    private let support: URL
+    private var history: QoderUsageHistory?
     private let index: QoderUsageIndex
     private var deniedPaths = Set<String>()
     private var retryAt: Date = .distantPast
@@ -13,59 +15,70 @@ final class QoderUsageScanner {
         .appendingPathComponent(".qoder/projects", isDirectory: true), cacheDirectory: URL? = nil,
          index: QoderUsageIndex? = nil) {
         self.projectsDir = projectsDir
-        self.index = index ?? QoderUsageIndex(cacheDirectory: cacheDirectory)
-        cache = IncrementalCache(name: "qoder_usage_v1_\(PricingEngine.shared.cacheKey)", directory: cacheDirectory)
+        self.index = index ?? QoderUsageIndex()
+        cache = cacheDirectory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("token-meter", isDirectory: true)
+        support = cacheDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("TokenMeter", isDirectory: true)
     }
 
     func scan(now: Date = Date()) -> UsageSummary? {
-        UsageSummary.aggregate(scanRecords(now: now), now: now)
+        do { return UsageSummary.aggregate(try refresh(now: now), now: now) }
+        catch {
+            Self.logger.error("Qoder history unavailable or incomplete. Retaining the previous summary.")
+            return UsageSnapshotStore.latestQoder(in: cache)?.summary
+        }
     }
 
     func scanRecords(now: Date = Date()) -> [UsageRecord] {
-        let files = try? sessionFiles()
-        var failed = files == nil
-        var unavailable = Set<String>()
+        (try? refresh(now: now)) ?? []
+    }
+
+    private func refresh(now: Date) throws -> [UsageRecord] {
+        if history == nil { history = try QoderUsageHistory(projects: projectsDir, cache: cache, support: support) }
+        guard let history else { return [] }
+        let files = try sessionFiles().sorted { $0.path < $1.path }
         if now >= retryAt {
             deniedPaths.removeAll()
             retryAt = now.addingTimeInterval(15 * 60)
         }
-        if let files {
-            let paths = Set(files.map(\.path))
-            deniedPaths.formIntersection(paths)
-            for file in files where cache.needsRescan(file) {
-                if !deniedPaths.contains(file.path) {
-                    do {
-                        guard let signature = FileSignature(url: file) else { failed = true; continue }
-                        let parsed = try autoreleasepool { try parse(file) }
-                        cache.set(file, signature: signature, data: parsed)
-                        continue
-                    } catch {
-                        guard Self.accessDenied(error as NSError) else { failed = true; continue }
-                        // Don't repeatedly open denied files on every menu refresh.
-                        deniedPaths.insert(file.path)
+        var unavailable = Set<String>()
+        deniedPaths.formIntersection(files.map(\.path))
+        for file in files {
+            guard let signature = FileSignature(url: file), history.needsScan(file, signature: signature) else { continue }
+            if !deniedPaths.contains(file.path) {
+                do {
+                    let parsed = try autoreleasepool { try parse(file) }
+                    let session = QoderUsageIndex.fingerprint(file.deletingPathExtension().lastPathComponent)
+                    for row in parsed {
+                        history.ingest(row.meter, session: session, selection: row.selection, turn: row.turn,
+                                       parentSession: row.parentSession)
                     }
-                }
-                if file.deletingLastPathComponent().lastPathComponent != "subagents" {
-                    unavailable.insert(file.deletingPathExtension().lastPathComponent)
+                    history.didScan(file, signature: signature)
+                    continue
+                } catch {
+                    guard Self.accessDenied(error as NSError) else { continue }
+                    deniedPaths.insert(file.path)
                 }
             }
-            cache.cleanup(validPaths: paths)
-            cache.save()
-        }
-
-        // A failed listing must not delete history. A failed read leaves its file's old signature for retry.
-        var seen = Set<String>()
-        var records: [UsageRecord] = []
-        for rows in cache.valuesInPathOrder {
-            for record in rows where seen.insert(record.messageId).inserted {
-                records.append(record)
+            if file.deletingLastPathComponent().lastPathComponent != "subagents" {
+                unavailable.insert(file.deletingPathExtension().lastPathComponent)
             }
         }
-        records += index.records(unavailable: failed ? nil : unavailable, excluding: seen)
-        if failed || (!unavailable.isEmpty && records.isEmpty) {
-            Self.logger.error("Qoder usage is incomplete. Retaining available cached counters.")
+        if !unavailable.isEmpty {
+            let allowed = Set(unavailable.map(QoderUsageIndex.fingerprint))
+            for row in index.read(unavailable) where allowed.contains(row.sessionHash) {
+                let meter = QoderUsageHistory.Meter(id: row.requestHash, timestamp: row.timestamp, tokens: row.tokens)
+                history.ingest(meter, session: row.sessionHash, selection: row.selection, turn: nil)
+            }
         }
-        return records
+        history.resolve(files: files)
+        do { try history.save() }
+        catch {
+            self.history = nil
+            throw error
+        }
+        return history.records()
     }
 
     private static func accessDenied(_ error: NSError) -> Bool {
@@ -113,13 +126,23 @@ final class QoderUsageScanner {
         return files
     }
 
-    private func parse(_ file: URL) throws -> [UsageRecord] {
+    private struct Request {
+        let meter: QoderUsageHistory.Meter
+        let selection: String
+        let turn: String?
+        let parentSession: String?
+    }
+
+    private func parse(_ file: URL) throws -> [Request] {
         let decoder = JSONDecoder()
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let whole = ISO8601DateFormatter()
-        let pricing = PricingEngine.shared
-        var records: [UsageRecord] = []
+        let directory = file.deletingLastPathComponent()
+        let parent = directory.lastPathComponent == "subagents" ? directory.deletingLastPathComponent().lastPathComponent : nil
+        let parentHash = parent.map(QoderUsageIndex.fingerprint)
+        var records: [Request] = []
+        var turn: String?
         var config: String?
         var selection: String?
 
@@ -127,10 +150,12 @@ final class QoderUsageScanner {
             guard let event = try? decoder.decode(Event.self, from: line) else { return }
             switch event.type {
             case "runtime-config":
+                turn = nil
                 config = event.model
                 selection = config
             case "user":
                 // Tool results are also user rows. They continue the current turn.
+                if let id = event.requestSetId { turn = id.isEmpty ? nil : id }
                 if let key = event.businessModelKey ?? event.businessIdentity?.model_key {
                     selection = key
                 } else if event.requestSetId != nil {
@@ -140,9 +165,9 @@ final class QoderUsageScanner {
                 // Older releases wrote "auto" even for explicit selections. An actual
                 // route selection must also override any model on the response.
                 guard let message = event.message, let usage = message.usage,
-                      !["ultimate", "fast", "efficient"].contains(message.model?.lowercased() ?? ""),
+                      message.model?.lowercased() == "auto" || !QoderModelResolver.isRoute(message.model ?? ""),
                       let tokens = usage.tokens,
-                      let key = selection ?? message.model, let model = pricing.qoderModel(key),
+                      let key = selection ?? message.model,
                       let stamp = event.timestamp?.value,
                       let date = fractional.date(from: stamp) ?? whole.date(from: stamp) else { return }
 
@@ -154,9 +179,11 @@ final class QoderUsageScanner {
                 } else {
                     return
                 }
-                let cost = pricing.calculateKnownCNY(usage: tokens, model: model, at: date)
-                records.append(UsageRecord(messageId: id, timestamp: date, model: model, tokens: tokens,
-                                           costCNY: cost ?? 0, source: .qoder, unpriced: cost == nil ? true : nil))
+                let meter = QoderUsageHistory.Meter(id: QoderUsageIndex.fingerprint(id), timestamp: date, tokens: tokens)
+                // Shared parent logs can identify a turnless child only by its own selection.
+                let sharesParent = turn == nil && (event.sessionId == nil || event.sessionId == parent)
+                records.append(Request(meter: meter, selection: key, turn: turn,
+                                       parentSession: sharesParent ? parentHash : nil))
             default:
                 break
             }

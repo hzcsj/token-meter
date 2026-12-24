@@ -302,6 +302,9 @@ extension Pricing {
 
     private func matchCatalogKey(_ candidate: String) -> String? {
         if modelsUSD[candidate] != nil { return candidate }
+        if candidate.hasPrefix("deepseek-v4.1-flash"),
+           candidate.range(of: #"^deepseek-v4\.1-flash(-[0-9]{4})?$"#, options: .regularExpression) != nil,
+           modelsUSD["deepseek-flash"] != nil { return "deepseek-flash" }
         if candidate.hasPrefix("claude-"), candidate.contains(".") {
             let hyphenated = candidate.replacingOccurrences(of: ".", with: "-")
             if modelsUSD[hyphenated] != nil { return hyphenated }

@@ -14,6 +14,8 @@ final class PricingScheduleTests: XCTestCase {
     func testNewMappingsAndVariants() throws {
         let pricing = try catalog()
         for (model, input, output, read, write) in [
+            ("claude-opus-5-6", 4.0, 20.0, 0.2, 5.0),
+            ("claude-sonnet-5-6", 2.0, 10.0, 0.1, 2.5),
             ("claude-sonnet-5-5", 2.0, 10.0, 0.1, 2.5),
             ("claude-haiku-5-5", 0.1, 0.5, 0.01, 0.125),
             ("qwen3.8-max", 12, 36, 1, 15),

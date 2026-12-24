@@ -2,7 +2,7 @@ import Foundation
 
 /// An alternate partition of existing priced records, never an additional source of usage.
 struct UsageFamilyRollup {
-    static let names = ["GPT", "Gemini", "Claude", "Qwen", "GLM", "DeepSeek", "MiniMax", "Kimi", "Step", "Other"]
+    static let names = ["GPT", "Gemini", "Claude", "Qwen", "GLM", "DeepSeek", "MiniMax", "Kimi", "Ling", "Step", "Other"]
     private static let labels = Dictionary(uniqueKeysWithValues: names.map { ($0.lowercased(), $0) })
     private var modelLabels: [String: String] = [:]
     private var rows: [String: [String: DailyUsage]] = [:]

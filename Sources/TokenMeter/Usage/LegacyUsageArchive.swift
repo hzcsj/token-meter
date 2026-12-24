@@ -20,6 +20,7 @@ struct LegacyUsageArchive: Codable {
 
     static func load(
         _ client: Client, previous: UsageSummary?,
+        minimum: @autoclosure () -> [DailyUsage] = [],
         directory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("TokenMeter", isDirectory: true),
         scan: () throws -> UsageSummary?
@@ -39,7 +40,7 @@ struct LegacyUsageArchive: Codable {
         do {
             history = Self(try scan())
             // A partial first read must never permanently replace a complete day.
-            for old in previous?.byDay ?? [] {
+            for old in previous?.byDay ?? minimum() {
                 guard let day = history.days.first(where: { $0.date == old.date }),
                       day.messageCount >= old.messageCount, day.tokens >= old.tokens else {
                     throw CocoaError(.fileReadCorruptFile)

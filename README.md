@@ -14,12 +14,12 @@ TokenMeter shows local usage across Codex, Qoder and Antigravity by model family
 
 - Tracks Codex usage and model-aware estimated cost from local sessions, including side and temporary chats found only in the local SQLite log database.
 - Imports Claude Code and OpenCode history once, preserving daily tokens, calls and cost.
-- Tracks named Qoder models across local sessions and subagents. Skips routing tiers and messages without token usage.
+- Tracks named Qoder models in default and enterprise mode across persistent desktop sessions, automations, CLI sessions and subagents. Skips routing tiers and messages without token usage.
 - Counts completed Antigravity Desktop and CLI model steps. Gemini and Claude costs are API equivalents, not charges against a subscription.
 - Shows the official Antigravity 5H and 7D remaining allowance separately for each model group when the signed-in `agy` CLI reports it. Token tracking works without the CLI.
 - Refreshes the official Codex main quota every five minutes while locally active, every 30 minutes while idle, and on menu open with a shared 60-second debounce.
 - Aggregates daily, weekly, monthly, and all-time token counts, calls, and cost.
-- Hover over tokens, calls or cost to see GPT, Gemini, Claude, Qwen, GLM, DeepSeek, MiniMax, Kimi and Step across clients. Active families are sorted by tokens in the selected period. Unidentified models appear last under `Other`. Each model keeps its own pricing.
+- Hover over tokens, calls or cost to see GPT, Gemini, Claude, Qwen, GLM, DeepSeek, MiniMax, Kimi, Ling and Step across clients. Active families are sorted by tokens in the selected period. Unidentified models appear last under `Other`. Each model keeps its own pricing.
 - Codex and Antigravity quotas share percentage, reset countdown and cycle-time columns. Either can appear without the other. [Antigravity quotas](https://antigravity.google/docs/plans/) are specific to that product, not a Google AI plan balance.
 - A full Antigravity 5H window shows 100% without a countdown; the CLI can return a moving five-hour deadline while it is idle. Once any quota is used, the reported deadline is shown. A full-looking window whose deadline stays unchanged across two reads at least 30 seconds apart is treated as started, and its countdown appears. After a temporary query failure, unexpired readings from this run are marked “上次读取” for at most 45 minutes from the last success; unverified accounts and successful empty replies clear them.
 - Uses incremental caches for quick refreshes after the first scan.
@@ -68,7 +68,7 @@ To create a release bundle without installing anything or changing `launchctl` s
 bash scripts/package.sh --arch universal --output-dir dist
 ```
 
-This produces `dist/TokenMeter.app` and `dist/TokenMeter-v3.0.1-macos-universal.zip` without writing to `/Applications`.
+This produces `dist/TokenMeter.app` and `dist/TokenMeter-v3.1.0-macos-universal.zip` without writing to `/Applications`.
 
 ## Signing, notarization, and Gatekeeper
 
@@ -97,14 +97,16 @@ Every five minutes TokenMeter refreshes active sources.
 
 1. Scan Codex sessions in `~/.codex/sessions/**/*.jsonl` and supplement them with deduplicated side or temporary chats from `~/.codex/logs_2.sqlite`.
 2. Read completed model steps from Antigravity. Uncached input, cache reads and output are counted separately. Recorded output already includes reasoning.
-3. Scan Qoder project JSONL files and their `<session>/subagents/*.jsonl` files under `~/.qoder/projects/`. The first scan includes existing history. Later scans update changed files and deduplicate requests across sessions. Input already includes cached tokens.
+3. Scan Qoder project JSONL files and their `<session>/subagents/*.jsonl` files under `~/.qoder/projects/`. The first scan includes existing history. Later scans update changed files and deduplicate requests across sessions. Input already includes cached tokens. CLI sessions started with `--no-session-persistence` are excluded.
 4. Calculate cost using each record's date and the bundled price table. Combine these daily totals with archived history for the day, week, month and all-time views.
 
-If the app can list Qoder sessions but macOS denies reading a main log, TokenMeter can use the matching Qoder counters in AI Panel's local `~/.r2c/logs/session-capture.db`. It reads only request accounting fields in `session_model_usage`. A readable log with no usage stays empty. Routing tiers are always excluded.
+If the app can list Qoder sessions but macOS denies reading a main log, TokenMeter can use the matching Qoder counters in AI Panel's local `~/.r2c/logs/session-capture.db`. It reads only request accounting fields in `session_model_usage`. Fallback covers only indexed requests. Subagent requests absent from AI Panel cannot be recovered from this index. A readable log with no usage stays empty. Routing tiers are always excluded.
 
-The first import for a blocked session is limited to the requests still in the index. TokenMeter caches the counters with hashed identifiers while that session exists, so index rotation and restarts do not subtract prior usage. Readable JSONL takes precedence when access returns. [Pricing audit for 3.0.1](docs/pricing-2026-12-21-v3.md).
+For Qoder selections that need a model name, TokenMeter checks existing Stop metadata in the matching workspace and shared session directories under `~/.qoder/logs/sessions/`. It matches the session, selection and turn. An index row without a turn requires a unique match within that session. When a subagent has neither a turn ID nor its own diagnostic directory, its selection must match a unique model in the parent session. Stop events supply names only. Repeated events add no usage. Unrecognized names are stored as local keyed digests and can be resolved after an upgrade if the diagnostic records remain available. Conflicting evidence stays excluded. No additional hook or remote lookup is required.
 
-On startup, the last complete local-usage summary is restored immediately while scans refresh in the background. Summary snapshots are keyed by the bundled pricing catalog, so an old-price summary is never reused after a pricing change. First launches and missing/corrupt snapshots show a loading row rather than hiding usage or displaying a false zero; completed empty scans show an empty state. Incremental caches and summary snapshots are saved atomically. Open menus keep their current rows until closed to preserve menu tracking and settings interactions.
+Version 3.1.0 checks the previous Qoder caches against daily totals, then rescans visible sessions once. The first import for a blocked session is limited to the remaining index and cached records. TokenMeter saves de-identified counters in `~/Library/Application Support/TokenMeter/qoder-history-v2.json`. It retains request digests, timestamps, token counts, public model names and local correlation digests. It omits prompts, raw identifiers, paths and diagnostic text. Confirmed usage survives log rotation and deletion of the original conversations. Old caches stay in place for rollback. A missing or damaged history that cannot be reconciled keeps the previous Qoder summary visible. [Pricing audit for 3.1.0](docs/pricing-2026-12-24.md).
+
+On startup, the last complete local-usage summary is restored immediately while scans refresh in the background. Summary snapshots are keyed by the bundled pricing catalog. Qoder re-estimates retained requests at their original timestamps when the catalog changes. First launches and missing/corrupt snapshots show a loading row rather than hiding usage or displaying a false zero; completed empty scans show an empty state. Incremental caches and summary snapshots are saved atomically. Open menus keep their current rows until closed to preserve menu tracking and settings interactions.
 
 Codex quotas refresh separately every five minutes while active and every 30 minutes while idle, using the installed Codex/ChatGPT desktop app or Codex CLI. Activity is inferred locally from session-file modification times and recent thread-scoped inference/tool events in the read-only log database, with a five-minute lookback. This detection never starts a client or network request; a running desktop app or threadless account-client housekeeping does not count as activity. A one-minute local timer checks the schedule and keeps reset countdowns current. Startup performs one read; wake follows the active/idle cadence. Opening the menu requests a read on demand, with one rolling 60-second debounce shared by all triggers, including failures. In-flight reads are not duplicated.
 
@@ -116,7 +118,7 @@ Model prices are defined in `Resources/pricing.json`:
 
 - `models_usd_per_mtok` contains Claude, Gemini, Qwen, GLM, DeepSeek, and other model rates; CNY entries declare `currency: "CNY"`.
 - `codex_models_usd_per_mtok` contains Codex/GPT rates.
-- `qoder_models` maps Qoder selections to catalog IDs. Unrecognized versions of a supported family use its latest mapped model. [Qoder pricing and historical estimates](docs/pricing-2026-12-21-qoder.md)
+- `qoder_models` maps legacy Qoder selections to catalog IDs. Named versions retain their identity and use exact prices or a supported same-tier estimate. Unpriced usage displays a pending price or a lower bound. [Qoder pricing and historical estimates](docs/pricing-2026-12-21-qoder.md)
 - `long_context_threshold` and `long_*` contain optional long-context rates.
 - `cache_write` and `service_tier_multipliers` describe Codex cache writes and per-model `fast`/`priority`/`ultrafast` rates.
 

@@ -38,6 +38,28 @@ final class LegacyUsageArchiveTests: XCTestCase {
         XCTAssertEqual(later.familyDays, original.familyDays)
     }
 
+    func testDirectUpgradeChecksEachClientWithoutReusingOldPrices() throws {
+        let old = UsageSnapshotStore(directory: directory, pricingKey: "old")
+        let recent = UsageSnapshotStore(directory: directory, pricingKey: "recent")
+        let active = UsageSnapshotStore(directory: directory, pricingKey: "new")
+        old.save(.init(claude: summary(1), codex: nil, openCode: summary(4, cost: 88), codexQuota: nil))
+        recent.save(.init(claude: summary(3, cost: 99), codex: nil, openCode: nil, codexQuota: nil))
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-60)],
+            ofItemAtPath: directory.appendingPathComponent("usage_snapshot_v1_old.json").path)
+        try Data("{bad".utf8).write(to: directory.appendingPathComponent("usage_snapshot_v1_broken.json"))
+        XCTAssertNil(active.load())
+        for (client, count) in [(LegacyUsageArchive.Client.claude, 3), (.openCode, 4)] {
+            let partial = LegacyUsageArchive.load(client, previous: nil, minimum: active.legacyMinimum(client),
+                                                  directory: directory) { self.summary(count - 1) }
+            XCTAssertNil(partial.summary(now: now))
+            let complete = summary(count, cost: 1.25)
+            let retried = LegacyUsageArchive.load(client, previous: nil, minimum: active.legacyMinimum(client),
+                                                  directory: directory) { complete }
+            XCTAssertEqual(retried.summary(now: now), complete)
+        }
+        XCTAssertNil(active.load())
+    }
+
     func testEmptyImportAlsoStopsScanning() {
         let first = LegacyUsageArchive.load(.claude, previous: nil, directory: directory) { nil }
         XCTAssertNil(first.summary(now: now))

@@ -61,25 +61,51 @@ final class PricingEngine {
         return calculateCNY(usage: usage, price: price, at: timestamp)
     }
 
-    /// Only named Qoder models can resolve. A new version stays in its own family.
-    func qoderModel(_ selection: String) -> String? {
+    // Keep the public version in history. Only the price lookup may use a different version.
+    func qoderName(_ selection: String) -> String? {
         let key = selection.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard let aliases = pricing.qoderModels else { return nil }
-        if let model = aliases[key] { return model }
-        if let model = pricing.resolveKnownModelKey(key) { return model }
+        if let alias = pricing.qoderModels?[key] { return alias }
+        if let alias = legacyAlias(key) { return alias }
+        return publicModelName(key)
+    }
 
-        let prefix = String(key.prefix(while: { $0.isLetter }))
-        let family: String
-        switch prefix {
-        case "qwen": family = key.contains("flash") ? "qfmodel" : "qmodel"
-        case "glm": family = key.contains("flash") ? "gfmodel" : "gmodel"
-        case "deepseek": family = key.contains("flash") ? "dfmodel" : "dmodel"
-        case "minimax": family = "mmodel"
-        case "kimi": family = "kmodel"
-        case "step": family = "jmodel"
-        default: family = prefix
+    private func legacyAlias(_ key: String) -> String? {
+        guard let separator = key.firstIndex(of: "_"), let aliases = pricing.qoderModels else { return nil }
+        let prefix = String(key[..<separator])
+        return aliases[prefix + "_latest"] ?? aliases[prefix]
+    }
+
+    // Never persist arbitrary strings from model selectors or diagnostic events.
+    func publicModelName(_ value: String) -> String? {
+        let name = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !name.isEmpty, name.utf8.count <= 80 else { return nil }
+        if pricing.modelsUSD[name] != nil { return name }
+        let key = name.replacingOccurrences(of: #"[\s_]+"#, with: "-", options: .regularExpression)
+            .replacingOccurrences(of: #"^qwen-(?=[0-9])"#, with: "qwen", options: .regularExpression)
+        if pricing.modelsUSD[key] != nil { return key }
+        if key.range(of: #"^(qwen|glm-|step-|kimi-k|deepseek-v|minimax-m|ling-)\d{1,3}(\.\d{1,3})?(-(air|pro|max|plus|flashx?|ultra|turbo|lite|mini|preview|highspeed))?(-[0-9]{4,8})?$"#,
+                     options: .regularExpression) != nil { return key }
+        // Provider-qualified and tagged catalog names are safe only after canonicalization.
+        return pricing.resolveKnownModelKey(key)
+    }
+
+    func qoderModel(_ selection: String) -> String? {
+        guard let name = qoderName(selection) else { return nil }
+        if pricing.modelsUSD[name] != nil { return name }
+        if name.hasPrefix("deepseek-v4.1-flash"), let key = pricing.resolveKnownModelKey(name) { return key }
+
+        // Historical unqualified family selectors kept their original default tier.
+        if name.range(of: #"^(kimi-k|deepseek-v)[0-9.]+$"#, options: .regularExpression) != nil {
+            return pricing.qoderModels?[name.hasPrefix("kimi-") ? "kmodel_latest" : "dmodel"]
         }
-        return aliases[family + "_latest"] ?? aliases[family]
+        func tier(_ model: String) -> String {
+            model.replacingOccurrences(of: #"-\d{4,8}$"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"[0-9]+(\.[0-9]+)?"#, with: "", options: .regularExpression)
+        }
+        let target = tier(name)
+        let family = name.prefix(while: \.isLetter)
+        return pricing.modelsUSD.keys.filter { $0.hasPrefix(family) && tier($0) == target }
+            .max { $0.compare($1, options: .numeric) == .orderedAscending }
     }
 
     private func isZeroCostModel(_ model: String) -> Bool {
